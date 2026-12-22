@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Budget">
 <style>
-:root{--bg:#f3f5f1;--card:#fff;--ink:#17231d;--soft:#5b6a61;--line:#dbe1da;--main:#1c6b4a;--onmain:#fff;--over:#b23a26;--track:#e4e9e2}
+:root{color-scheme:light dark;--bg:#f3f5f1;--card:#fff;--ink:#17231d;--soft:#5b6a61;--line:#dbe1da;--main:#1c6b4a;--onmain:#fff;--over:#b23a26;--track:#e4e9e2}
 @media (prefers-color-scheme:dark){:root{--bg:#111814;--card:#1a231e;--ink:#e9efea;--soft:#9dada3;--line:#2d3932;--main:#6fcf9f;--onmain:#0d1c14;--over:#ff8f7a;--track:#2a352f}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -68,10 +68,13 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .sort{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .chips button{border:1px solid var(--line);border-radius:22px;padding:0 14px;background:var(--bg)}
-.tabs{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom);z-index:2}
-.tabs button{flex:1;max-width:155px;min-height:56px;padding:0 2px;color:var(--soft);font-size:13px}
+.tabs{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);z-index:2;display:flex;justify-content:center;padding:0 6px max(0px,calc(env(safe-area-inset-bottom) - 16px))}
+.tabs button{flex:1 1 auto;max-width:155px;min-height:52px;padding:0 4px;color:var(--soft);font-size:13px}
 .tabs [aria-current=page]{color:var(--main);font-weight:700}
 input,select{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+/* iPhone gives date boxes their own size and centers them; make them match the rest */
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;height:46px;text-align:left}
+input::-webkit-date-and-time-value{text-align:left;margin:0}
 input[type=checkbox]{width:22px;min-height:22px;flex:none}
 label{display:block;margin-top:12px;font-size:14px}
 label:not(.check)>input,label>select{display:block;margin-top:6px}
