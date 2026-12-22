@@ -92,7 +92,7 @@ dialog::backdrop{background:#0008}
 </div>
 <main id="view"></main>
 <nav class="tabs" aria-label="Main">
-  <button data-tab="home">Overview</button><button data-tab="sort">Sort</button><button data-tab="savings">Savings</button><button data-tab="all">Transactions</button><button data-tab="setup">Setup</button>
+  <button data-tab="home">Overview</button><button data-tab="all">Transactions</button><button data-tab="savings">Savings</button><button data-tab="sort">Sort</button><button data-tab="setup">Setup</button>
 </nav>
 <div id="toast" role="status" hidden><span></span><button>Undo</button></div>
 <input type="file" id="csv" multiple hidden>
@@ -132,7 +132,10 @@ dialog::backdrop{background:#0008}
 <dialog id="incDlg"><form method="dialog">
   <strong></strong>
   <label>Take-home pay each time<input name="amt" inputmode="decimal" placeholder="0.00" required></label>
+  <label>Part that goes straight to savings (optional)<input name="save" inputmode="decimal" placeholder="0.00"></label>
   <label>How often<select name="freq"><option value="weekly">Every week</option><option value="biweekly">Every 2 weeks</option><option value="semi">Twice a month</option><option value="monthly">Once a month</option></select></label>
+  <label>Next payday<input name="payday" type="date"></label>
+  <p class="soft">On each payday, the savings part is added to your Savings page for you.</p>
   <label>Starting<select name="from"></select></label>
   <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="incDel">Delete</button></div>
 </form></dialog>
@@ -357,13 +360,52 @@ const importBtn = '<button class="btn" data-do="import">Import Chase CSV</button
 // ---------- income ----------
 const FREQ = {weekly: ['every week', 52/12], biweekly: ['every 2 weeks', 26/12], semi: ['twice a month', 2], monthly: ['once a month', 1]};
 const perMonth = i => Math.round(i.amt * FREQ[i.freq][1]);
+const addDays = (s, n) => { const d = day(s); d.setDate(d.getDate() + n); return iso(d); };
+// Paydays from a to b, worked out from the one payday that was entered
+function paydays(i, a, b) {
+  const out = [];
+  if (i.freq === 'weekly' || i.freq === 'biweekly') {
+    const len = i.freq === 'weekly' ? 7 : 14, gap = Math.round((day(a) - day(i.payday)) / 864e5);
+    for (let d = addDays(i.payday, Math.ceil(gap / len) * len); d <= b; d = addDays(d, len)) out.push(d);
+    return out;
+  }
+  const n = +i.payday.slice(8), days = i.freq === 'monthly' ? [n] : n === 1 ? [1,15] : n === 15 || n >= 30 ? [15,31] : n < 15 ? [n, n + 15] : [n - 15, n];
+  for (const m = day(a.slice(0,8) + '01'); iso(m) <= b; m.setMonth(m.getMonth() + 1)) {
+    const last = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+    for (const x of days) { const d = iso(m).slice(0,8) + String(Math.min(x, last)).padStart(2,'0'); if (d >= a && d <= b) out.push(d); }
+  }
+  return out;
+}
+const nextPayday = i => { const a = today() > i.from + '-01' ? today() : i.from + '-01'; return paydays(i, a, addDays(a, 40))[0]; };
+// Logs the savings part of each payday that has passed since the last check. Returns true if it added any
+function autoDeposits() {
+  const sv = S.savings, now = today(); if (!sv.bal) return false;
+  const start = addDays(sv.bal.date > (sv.autoTo || '') ? sv.bal.date : sv.autoTo, 1); let any = false;
+  S.income.forEach((i, k) => {
+    if (!i.save || !i.payday) return;
+    const a = i.from + '-01' > start ? i.from + '-01' : start, next = S.income[k + 1], stop = next ? addDays(next.from + '-01', -1) : now;
+    for (const d of paydays(i, a, stop < now ? stop : now)) {
+      // Skip it if it's already there, or was logged by hand within a few days
+      if (sv.log.some(l => l.id === 'auto|' + d || (!l.auto && l.amt === i.save && Math.abs(day(l.date) - day(d)) < 4 * 864e5))) continue;
+      sv.log.push({id: 'auto|' + d, date: d, desc: 'Paycheck', amt: i.save, at: Date.now(), auto: true}); any = true;
+    }
+  });
+  if (!(sv.autoTo > now)) sv.autoTo = now;
+  return any;
+}
+const payIn = month => S.income.filter(i => i.from <= month).at(-1);
+const saveFor = month => { const i = payIn(month); return i?.save ? Math.round(i.save * FREQ[i.freq][1]) : 0; };
+// Money taken back out of savings that month (+), or extra moved in from Chase (-)
+const backFor = month => S.tx.reduce((s,t) => s + (t.date.startsWith(month) && cat(t.cat)?.kind === 'save' ? t.amt : 0), 0);
+// What there is to spend: all income, or if part goes to savings, the rest plus anything taken back out
+const roomFor = month => incomeFor(month) - saveFor(month) + (saveFor(month) ? backFor(month) : 0);
 // Pay for a month is the latest entry that had started by then (0 before the first one)
-function incomeFor(month) { const i = S.income.filter(i => i.from <= month).at(-1); return i ? perMonth(i) : 0; }
+function incomeFor(month) { const i = payIn(month); return i ? perMonth(i) : 0; }
 function planLine() {
-  const inc = incomeFor(today().slice(0,7)), lim = S.cats.reduce((s,c) => s + (c.kind === 'spend' ? c.limit : 0), 0);
+  const now = today().slice(0,7), sv = saveFor(now), inc = incomeFor(now) - sv, lim = S.cats.reduce((s,c) => s + (c.kind === 'spend' ? c.limit : 0), 0);
   if (!lim) return '';
-  if (!inc) return `Your limits add up to ${money(lim)} a month.`;
-  return `Your limits add up to ${money(lim)} of ${money(inc)} monthly income, ` + (lim > inc ? `which is ${money(lim - inc)} too much.` : `leaving ${money(inc - lim)}.`);
+  if (!inc && !sv) return `Your limits add up to ${money(lim)} a month.`;
+  return `Your limits add up to ${money(lim)} of ${money(inc)} ${sv ? 'a month left after savings' : 'monthly income'}, ` + (lim > inc ? `which is ${money(lim - inc)} too much.` : `leaving ${money(inc - lim)}.`);
 }
 
 // Twelve months: spending, a bar compared with the year's highest month, and any limits passed
@@ -378,10 +420,10 @@ function calendar(year) {
   const top = Math.max(1, ...ms.map(m => m.spent)), now = today().slice(0,7);
   return ms.map(m => {
     const over = S.cats.filter(c => c.kind === 'spend' && c.limit && m.cats[c.id] > c.limit).length;
-    const inc = incomeFor(m.key), broke = inc && m.spent > inc;
+    const inc = incomeFor(m.key), broke = inc && m.spent > roomFor(m.key);
     const whole = (m.spent / 100).toLocaleString('en-US', {style:'currency', currency:'USD', maximumFractionDigits: 0});
     return `<button data-month="${m.key}" class="${m.key === now ? 'now' : ''}"><span>${nice(m.key + '-01', {month:'short'})}</span>
-      <b class="num">${m.any ? whole : '–'}</b>${broke ? '<small class="over">Over income</small>' : over ? `<small class="over">${over} over limit</small>` : m.todo ? `<small>${m.todo} to sort</small>` : ''}
+      <b class="num">${m.any ? whole : '–'}</b>${broke ? `<small class="over">${saveFor(m.key) ? 'Overspent' : 'Over income'}</small>` : over ? `<small class="over">${over} over limit</small>` : m.todo ? `<small>${m.todo} to sort</small>` : ''}
       <span class="bar"><i class="${over || broke ? 'over' : ''}" style="width:${Math.max(0, m.spent / top * 100)}%"></i></span></button>`;
   }).join('');
 }
@@ -402,7 +444,8 @@ function home() {
   const limits = span === 'month';
   // For a year, only count pay for months that have started
   const months = span === 'year' ? Array.from({length: 12}, (_, i) => at.slice(0,5) + String(i + 1).padStart(2,'0')).filter(m => m <= today().slice(0,7)) : [at.slice(0,7)];
-  const pay = span === 'week' ? 0 : months.reduce((s,m) => s + incomeFor(m), 0), left = pay - spent;
+  const pay = span === 'week' ? 0 : months.reduce((s,m) => s + incomeFor(m), 0), saved = span === 'week' ? 0 : months.reduce((s,m) => s + saveFor(m), 0),
+    room = saved ? months.reduce((s,m) => s + roomFor(m), 0) : pay, back = room - pay + saved, left = room - spent;
   const rows = S.cats.filter(c => c.kind === 'spend' && (sums[c.id] || (limits && c.limit)))
     .sort((x,y) => (sums[x.id] || 0) - (sums[y.id] || 0)).map(c => {
       const used = -(sums[c.id] || 0), lim = limits ? c.limit : 0, over = lim && used > lim;
@@ -411,8 +454,8 @@ function home() {
         <div class="bar"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></div>
         ${lim ? `<div class="soft ${over ? 'over' : ''}">${over ? money(used - lim) + ' over' : money(lim - used) + ' left'} of ${money(lim)}</div>` : ''}</div>`;
     }).join('');
-  return `<div class="big num">${money(spent)}</div><div class="soft">spent${pay ? ` of ${money(pay)} income${span === 'year' ? ' so far' : ''}` : ''}${income ? ` · ${money(income)} came into Chase` : ''}</div>
-    ${pay ? `<div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.max(0, Math.min(100, spent / pay * 100))}%"></i></div><p class="${left < 0 ? 'over' : ''}"><b class="num">${money(Math.abs(left))}</b> ${left < 0 ? 'more than you earned' : 'left to save or spend'}</p>` : ''}
+  return `<div class="big num">${money(spent)}</div><div class="soft">spent${pay ? ` of ${money(room)} ${saved ? 'available' : 'income'}${span === 'year' ? ' so far' : ''}` : ''}${income ? ` · ${money(income)} came into Chase` : ''}</div>
+    ${pay ? `<div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.max(0, Math.min(100, room > 0 ? spent / room * 100 : 100))}%"></i></div><p class="${left < 0 ? 'over' : ''}"><b class="num">${money(Math.abs(left))}</b> ${left < 0 ? saved ? 'more than you had to spend' : 'more than you earned' : saved ? 'left to spend' : 'left to save or spend'}</p>${saved ? `<p class="soft">${money(pay)} income, ${money(saved)} to savings${back > 0 ? `, ${money(back)} taken back out` : back < 0 ? `, ${money(-back)} more moved to savings` : ''}</p>` : ''}` : ''}
     ${unsorted ? `<p>${unsorted} transaction${unsorted > 1 ? 's' : ''} in this ${span} still need${unsorted > 1 ? '' : 's'} sorting and ${unsorted > 1 ? "aren't" : "isn't"} counted yet.</p>` : ''}
     <div class="row">${importBtn}${unsorted ? '<button class="btn alt" data-tab="sort">Sort now</button>' : ''}${S.income.length ? '' : '<button class="btn alt" data-do="inc">Set income</button>'}</div>
     <h2>Where it went</h2>${rows ? `<div class="list">${rows}</div>` : `<p class="soft">Nothing sorted for this ${span} yet.</p>`}`;
@@ -489,7 +532,7 @@ function savings() {
   for (const x of ts) { const m = months[x.date.slice(0,7)] ||= {in: 0, out: 0}; x.amt > 0 ? m.in += x.amt : m.out -= x.amt; }
   const sign = n => (n > 0 ? '+' : '') + money(n);
   return out + `<h2>By month</h2><div class="list">${Object.entries(months).map(([m,v]) => `<div class="item"><span>${nice(m + '-01', {month:'long', year:'numeric'})}<br><span class="soft">${money(v.in)} in · ${money(v.out)} out</span></span><b class="num">${sign(v.in - v.out)}</b></div>`).join('')}</div>
-    <h2>Activity</h2><div class="list">${ts.map(x => `<button class="item" ${x.chase ? 'data-edit' : 'data-log'}="${esc(x.id)}"><span>${esc(x.desc)}<br><span class="soft">${nice(x.date, {month:'short', day:'numeric', year:'numeric'})} · ${x.chase ? (x.amt > 0 ? 'From Chase' : 'Withdrawn to Chase') : 'Added by hand'}</span>${x.note ? `<br><span class="note">${esc(x.note)}</span>` : x.chase && x.amt < 0 ? '<br><span class="note add">Add a note</span>' : ''}</span><span class="num">${sign(x.amt)}</span></button>`).join('')}</div>`;
+    <h2>Activity</h2><div class="list">${ts.map(x => `<button class="item" ${x.chase ? 'data-edit' : 'data-log'}="${esc(x.id)}"><span>${esc(x.desc)}<br><span class="soft">${nice(x.date, {month:'short', day:'numeric', year:'numeric'})} · ${x.chase ? (x.amt > 0 ? 'From Chase' : 'Withdrawn to Chase') : x.auto ? 'Added automatically' : 'Added by hand'}</span>${x.note ? `<br><span class="note">${esc(x.note)}</span>` : x.chase && x.amt < 0 ? '<br><span class="note add">Add a note</span>' : ''}</span><span class="num">${sign(x.amt)}</span></button>`).join('')}</div>`;
 }
 // Transactions that came from a file. 'old' = imported before the app kept track of files
 const inFile = id => S.tx.filter(t => id === 'old' ? !t.files?.length && !t.id.startsWith('hand|') : t.files?.includes(id));
@@ -509,7 +552,7 @@ function files() {
 document.addEventListener('toggle', e => { const k = e.target.dataset?.fold; if (k) folded[k] = e.target.open; }, true);
 function setup() {
   return `<h2>Income</h2><p class="soft">Your take-home pay. If it changes, add the new amount with the month it starts.</p>
-    ${S.income.length ? `<div class="list">${S.income.map(i => `<button class="item" data-inc="${esc(i.id)}"><span>${money(i.amt)} ${FREQ[i.freq][0]}<br><span class="soft">Starting ${nice(i.from + '-01', {month:'long', year:'numeric'})}</span></span><span class="num soft">${money(perMonth(i))}/mo</span></button>`).join('')}</div>` : ''}
+    ${S.income.length ? `<div class="list">${S.income.map(i => `<button class="item" data-inc="${esc(i.id)}"><span>${money(i.amt)} ${FREQ[i.freq][0]}<br><span class="soft">${i.save ? `${money(i.save)} to savings, ${money(i.amt - i.save)} to spend<br>Next payday ${nice(nextPayday(i))}<br>` : ''}Starting ${nice(i.from + '-01', {month:'long', year:'numeric'})}</span></span><span class="num soft">${money(perMonth(i))}/mo</span></button>`).join('')}</div>` : ''}
     <div class="row"><button class="btn alt" data-do="inc">${S.income.length ? 'Add a pay change' : 'Set income'}</button></div>
     <h2>Categories and monthly limits</h2><p class="soft">Leave a limit blank if you don't want one.</p><div class="list">${S.cats.map(c =>
     `<div class="edit"><input aria-label="Category name" data-name="${esc(c.id)}" value="${esc(c.name)}">${c.kind === 'spend'
@@ -635,16 +678,20 @@ function openInc(i) {
   if (i && !list.includes(i.from)) list.unshift(i.from);
   $('#incDlg strong').textContent = i ? 'Edit income' : S.income.length ? 'Add a pay change' : 'Set income';
   f.from.innerHTML = list.map(m => `<option value="${m}">${nice(m + '-01', {month:'long', year:'numeric'})}</option>`).join('');
-  f.amt.value = i ? (i.amt / 100).toFixed(2) : ''; f.freq.value = i?.freq || S.income.at(-1)?.freq || 'biweekly'; f.from.value = i?.from || now;
+  f.amt.value = i ? (i.amt / 100).toFixed(2) : ''; f.save.value = i?.save ? (i.save / 100).toFixed(2) : ''; f.payday.value = i?.payday ? nextPayday(i) : '';
+  f.freq.value = i?.freq || S.income.at(-1)?.freq || 'biweekly'; f.from.value = i?.from || now;
   $('#incDel').hidden = !i; $('#incDlg').showModal();
 }
 $('#incDlg form').addEventListener('submit', e => {
   e.preventDefault(); const f = e.target, n = amount(f.amt); if (n === null) return;
   if (!n) { f.amt.setCustomValidity('Enter an amount'); f.amt.reportValidity(); return; }
-  const v = {id: pay?.id || 'i' + Date.now(), amt: n, freq: f.freq.value, from: f.from.value};
+  const part = amount(f.save); if (part === null) return;
+  if (part > n) { f.save.setCustomValidity(`That's more than your ${money(n)} pay`); f.save.reportValidity(); return; }
+  if (part && !f.payday.value) { f.payday.setCustomValidity('Pick your next payday so deposits land on the right days'); f.payday.reportValidity(); return; }
+  const v = {id: pay?.id || 'i' + Date.now(), amt: n, save: part, payday: f.payday.value || null, freq: f.freq.value, from: f.from.value};
   $('#incDlg').close();
   // One entry per month: saving the same start month replaces it
-  change('Income saved', () => { S.income = [...S.income.filter(i => i !== pay && i.from !== v.from), v].sort((a,b) => a.from < b.from ? -1 : 1); });
+  change('Income saved', () => { S.income = [...S.income.filter(i => i !== pay && i.from !== v.from), v].sort((a,b) => a.from < b.from ? -1 : 1); S.savings.autoTo = addDays(today(), -1); autoDeposits(); });
 });
 $('#incDel').onclick = () => { $('#incDlg').close(); change('Income deleted', () => { S.income = S.income.filter(i => i !== pay); }); };
 let entry = null;
@@ -746,7 +793,10 @@ $('#restore').onchange = async e => {
   if (!valid(d)) return toast("That isn't a backup from this app.");
   change('Backup restored', () => { S = migrate(d); });
 };
-render();
+function checkPaydays() { if (autoDeposits()) { save(); render(); } }
+checkPaydays(); render();
+// iPhone keeps the app open in the background, so check again when it comes back
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.querySelector('dialog[open]')) checkPaydays(); });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
