@@ -180,9 +180,15 @@ function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (valid(d)) return migrate(d); } catch {}
   return migrate(structuredClone(START));
 }
-function isSavings(desc) { return /ever ?bank/i.test(desc); }
+function isSavings(desc) { return /ever ?bank|\bhysa\b/i.test(desc); } // Chase uses either name
 // Data saved before the Savings page existed: add the category and move EverBank into it
 function migrate(d) {
+  // Once: move HYSA transfers that were auto-marked "don't count" (or not sorted) into Savings
+  if (!d.hysa && d.cats.some(c => c.id === 'savings')) {
+    for (const m in d.rules) if (isSavings(m) && d.rules[m] === 'skip') delete d.rules[m];
+    d.tx.forEach(t => { if (isSavings(t.desc) && (!t.cat || t.cat === 'skip')) t.cat = 'savings'; });
+  }
+  d.hysa = true;
   if (!Array.isArray(d.files)) d.files = []; // {id, name, at, from, to}; each transaction lists its file ids in t.files
   if (!Array.isArray(d.income)) d.income = []; // {id, from: 'YYYY-MM', amt, freq}, oldest first
   if (!Array.isArray(d.savings?.pots)) d.savings = {bal: null, pots: []};
