@@ -71,7 +71,8 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .tabs{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);z-index:2;display:flex;justify-content:center;padding:0 6px max(0px,calc(env(safe-area-inset-bottom) - 16px))}
 .tabs button{flex:1 1 auto;max-width:155px;min-height:52px;padding:0 4px;color:var(--soft);font-size:13px}
 .tabs [aria-current=page]{color:var(--main);font-weight:700}
-input,select{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+/* iPhone zooms in on any box with text under 16px */
+input,select{font-size:16px;width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 /* iPhone gives date boxes their own size and centers them; make them match the rest */
 input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;height:46px;text-align:left}
 input::-webkit-date-and-time-value{text-align:left;margin:0}
@@ -164,6 +165,7 @@ dialog::backdrop{background:#0008}
 <script>
 // ---------- data ----------
 // Amounts are whole cents. Negative = money out, positive = money in (same as Chase).
+const VERSION = 'Dec 22, 2026 (b)'; // shown at the bottom of Setup
 const KEY = 'budget-v1';
 const START = {
   cats: [
@@ -564,7 +566,8 @@ function setup() {
     <div class="row"><button class="btn alt" data-do="addcat">Add category</button></div>
     <h2>Imported files</h2><div class="list"><button class="item" data-tab="files"><span>${S.files.length ? plural(S.files.length, 'file') : inFile('old').length ? 'Earlier imports' : 'No files yet'}${S.files.length ? `<br><span class="soft">Last imported ${nice(S.files.at(-1).at)}</span>` : ''}</span><span class="soft">View ›</span></button></div>
     <h2>Backup</h2><p class="soft">Your data is saved only on this device. Deleting the app deletes it too, so export a copy now and then.</p>
-    <div class="row"><button class="btn" data-do="export">Export backup</button><button class="btn alt" data-do="restore">Restore backup</button></div>`;
+    <div class="row"><button class="btn" data-do="export">Export backup</button><button class="btn alt" data-do="restore">Restore backup</button></div>
+    <p class="soft" style="margin-top:28px">Version ${VERSION}</p>`;
 }
 
 // ---------- actions ----------
