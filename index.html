@@ -165,7 +165,7 @@ dialog::backdrop{background:#0008}
 <script>
 // ---------- data ----------
 // Amounts are whole cents. Negative = money out, positive = money in (same as Chase).
-const VERSION = 'Dec 22, 2026 (b)'; // shown at the bottom of Setup
+const VERSION = 'Dec 22, 2026 (d)'; // shown at the bottom of Setup
 const KEY = 'budget-v1';
 const START = {
   cats: [
@@ -399,18 +399,29 @@ function autoDeposits() {
   return any;
 }
 const payIn = month => S.income.filter(i => i.from <= month).at(-1);
-const saveFor = month => { const i = payIn(month); return i?.save ? Math.round(i.save * FREQ[i.freq][1]) : 0; };
+// Paychecks in a month. This month counts only the ones that have arrived; the rest are in 'next'
+function checks(month) {
+  const i = payIn(month); if (!i?.payday) return null;
+  const end = day(month + '-01'); end.setMonth(end.getMonth() + 1, 0);
+  const all = paydays(i, month + '-01', iso(end)), now = today(), current = month === now.slice(0,7);
+  return {got: current ? all.filter(d => d <= now) : all, next: current ? all.filter(d => d > now) : []};
+}
+// Without a payday on file there's nothing to count, so fall back to a monthly average
+const times = month => checks(month)?.got.length ?? FREQ[payIn(month).freq][1];
+const saveFor = month => { const i = payIn(month); return i?.save ? Math.round(i.save * times(month)) : 0; };
 // Money taken back out of savings that month (+), or extra moved in from Chase (-)
 const backFor = month => S.tx.reduce((s,t) => s + (t.date.startsWith(month) && cat(t.cat)?.kind === 'save' ? t.amt : 0), 0);
 // What there is to spend: all income, or if part goes to savings, the rest plus anything taken back out
-const roomFor = month => incomeFor(month) - saveFor(month) + (saveFor(month) ? backFor(month) : 0);
+const roomFor = month => incomeFor(month) - saveFor(month) + (payIn(month)?.save ? backFor(month) : 0);
 // Pay for a month is the latest entry that had started by then (0 before the first one)
-function incomeFor(month) { const i = payIn(month); return i ? perMonth(i) : 0; }
+function incomeFor(month) { const i = payIn(month); return i ? Math.round(i.amt * times(month)) : 0; }
 function planLine() {
-  const now = today().slice(0,7), sv = saveFor(now), inc = incomeFor(now) - sv, lim = S.cats.reduce((s,c) => s + (c.kind === 'spend' ? c.limit : 0), 0);
+  // Limits are the same every month, so compare them with a normal month (2 checks if paid every 2 weeks)
+  const i = payIn(today().slice(0,7)), n = !i ? 0 : i.payday ? {weekly: 4, biweekly: 2, semi: 2, monthly: 1}[i.freq] : FREQ[i.freq][1];
+  const sv = i?.save || 0, inc = i ? Math.round((i.amt - sv) * n) : 0, lim = S.cats.reduce((s,c) => s + (c.kind === 'spend' ? c.limit : 0), 0);
   if (!lim) return '';
   if (!inc && !sv) return `Your limits add up to ${money(lim)} a month.`;
-  return `Your limits add up to ${money(lim)} of ${money(inc)} ${sv ? 'a month left after savings' : 'monthly income'}, ` + (lim > inc ? `which is ${money(lim - inc)} too much.` : `leaving ${money(inc - lim)}.`);
+  return `Your limits add up to ${money(lim)} of ${money(inc)} ${sv ? 'left after savings' : i.payday ? 'income' : 'monthly income'}${i.payday ? ` in a ${n}-paycheck month` : ''}, ` + (lim > inc ? `which is ${money(lim - inc)} too much.` : `leaving ${money(inc - lim)}.`);
 }
 
 // Twelve months: spending, a bar compared with the year's highest month, and any limits passed
@@ -428,7 +439,7 @@ function calendar(year) {
     const inc = incomeFor(m.key), broke = inc && m.spent > roomFor(m.key);
     const whole = (m.spent / 100).toLocaleString('en-US', {style:'currency', currency:'USD', maximumFractionDigits: 0});
     return `<button data-month="${m.key}" class="${m.key === now ? 'now' : ''}"><span>${nice(m.key + '-01', {month:'short'})}</span>
-      <b class="num">${m.any ? whole : '–'}</b>${broke ? `<small class="over">${saveFor(m.key) ? 'Overspent' : 'Over income'}</small>` : over ? `<small class="over">${over} over limit</small>` : m.todo ? `<small>${m.todo} to sort</small>` : ''}
+      <b class="num">${m.any ? whole : '–'}</b>${broke ? `<small class="over">${payIn(m.key).save ? 'Overspent' : 'Over income'}</small>` : over ? `<small class="over">${over} over limit</small>` : m.todo ? `<small>${m.todo} to sort</small>` : ''}
       <span class="bar"><i class="${over || broke ? 'over' : ''}" style="width:${Math.max(0, m.spent / top * 100)}%"></i></span></button>`;
   }).join('');
 }
@@ -450,7 +461,10 @@ function home() {
   // For a year, only count pay for months that have started
   const months = span === 'year' ? Array.from({length: 12}, (_, i) => at.slice(0,5) + String(i + 1).padStart(2,'0')).filter(m => m <= today().slice(0,7)) : [at.slice(0,7)];
   const pay = span === 'week' ? 0 : months.reduce((s,m) => s + incomeFor(m), 0), saved = span === 'week' ? 0 : months.reduce((s,m) => s + saveFor(m), 0),
-    room = saved ? months.reduce((s,m) => s + roomFor(m), 0) : pay, back = room - pay + saved, left = room - spent;
+    hasSave = span !== 'week' && months.some(m => payIn(m)?.save), room = hasSave ? months.reduce((s,m) => s + roomFor(m), 0) : pay, back = room - pay + saved, left = room - spent;
+  const seen = span === 'week' ? [] : months.map(checks).filter(Boolean), got = seen.reduce((s,c) => s + c.got.length, 0), next = seen.flatMap(c => c.next);
+  const showPay = pay || next.length, future = at.slice(0,7) > today().slice(0,7);
+  const payLine = `<p class="soft">${seen.length ? plural(got, 'paycheck') + (future ? ' expected' : next.length ? ' so far' : '') + ': ' : ''}${money(pay)} income${hasSave ? `, ${money(saved)} to savings` : ''}${back > 0 ? `, ${money(back)} taken back out` : back < 0 ? `, ${money(-back)} more moved to savings` : ''}${next.length ? `<br>Your ${next.map(d => nice(d)).join(' and ')} ${next.length > 1 ? "paychecks aren't counted until they arrive" : "paycheck isn't counted until it arrives"}.` : ''}</p>`;
   const rows = S.cats.filter(c => c.kind === 'spend' && (sums[c.id] || (limits && c.limit)))
     .sort((x,y) => (sums[x.id] || 0) - (sums[y.id] || 0)).map(c => {
       const used = -(sums[c.id] || 0), lim = limits ? c.limit : 0, over = lim && used > lim;
@@ -459,8 +473,8 @@ function home() {
         <div class="bar"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></div>
         ${lim ? `<div class="soft ${over ? 'over' : ''}">${over ? money(used - lim) + ' over' : money(lim - used) + ' left'} of ${money(lim)}</div>` : ''}</div>`;
     }).join('');
-  return `<div class="big num">${money(spent)}</div><div class="soft">spent${pay ? ` of ${money(room)} ${saved ? 'available' : 'income'}${span === 'year' ? ' so far' : ''}` : ''}${income ? ` · ${money(income)} came into Chase` : ''}</div>
-    ${pay ? `<div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.max(0, Math.min(100, room > 0 ? spent / room * 100 : 100))}%"></i></div><p class="${left < 0 ? 'over' : ''}"><b class="num">${money(Math.abs(left))}</b> ${left < 0 ? saved ? 'more than you had to spend' : 'more than you earned' : saved ? 'left to spend' : 'left to save or spend'}</p>${saved ? `<p class="soft">${money(pay)} income, ${money(saved)} to savings${back > 0 ? `, ${money(back)} taken back out` : back < 0 ? `, ${money(-back)} more moved to savings` : ''}</p>` : ''}` : ''}
+  return `<div class="big num">${money(spent)}</div><div class="soft">spent${showPay ? ` of ${money(room)} ${hasSave ? 'available' : 'income'}${span === 'year' ? ' so far' : ''}` : ''}${income ? ` · ${money(income)} came into Chase` : ''}</div>
+    ${showPay ? `<div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.max(0, Math.min(100, room > 0 ? spent / room * 100 : 100))}%"></i></div><p class="${left < 0 ? 'over' : ''}"><b class="num">${money(Math.abs(left))}</b> ${left < 0 ? hasSave ? 'more than you had to spend' : 'more than you earned' : hasSave ? 'left to spend' : 'left to save or spend'}</p>${hasSave || seen.length ? payLine : ''}` : ''}
     ${unsorted ? `<p>${unsorted} transaction${unsorted > 1 ? 's' : ''} in this ${span} still need${unsorted > 1 ? '' : 's'} sorting and ${unsorted > 1 ? "aren't" : "isn't"} counted yet.</p>` : ''}
     <div class="row">${importBtn}${unsorted ? '<button class="btn alt" data-tab="sort">Sort now</button>' : ''}${S.income.length ? '' : '<button class="btn alt" data-do="inc">Set income</button>'}</div>
     <h2>Where it went</h2>${rows ? `<div class="list">${rows}</div>` : `<p class="soft">Nothing sorted for this ${span} yet.</p>`}`;
@@ -557,7 +571,7 @@ function files() {
 document.addEventListener('toggle', e => { const k = e.target.dataset?.fold; if (k) folded[k] = e.target.open; }, true);
 function setup() {
   return `<h2>Income</h2><p class="soft">Your take-home pay. If it changes, add the new amount with the month it starts.</p>
-    ${S.income.length ? `<div class="list">${S.income.map(i => `<button class="item" data-inc="${esc(i.id)}"><span>${money(i.amt)} ${FREQ[i.freq][0]}<br><span class="soft">${i.save ? `${money(i.save)} to savings, ${money(i.amt - i.save)} to spend<br>Next payday ${nice(nextPayday(i))}<br>` : ''}Starting ${nice(i.from + '-01', {month:'long', year:'numeric'})}</span></span><span class="num soft">${money(perMonth(i))}/mo</span></button>`).join('')}</div>` : ''}
+    ${S.income.length ? `<div class="list">${S.income.map(i => `<button class="item" data-inc="${esc(i.id)}"><span>${money(i.amt)} ${FREQ[i.freq][0]}<br><span class="soft">${i.save ? `${money(i.save)} to savings, ${money(i.amt - i.save)} to spend<br>Next payday ${nice(nextPayday(i))}<br>` : ''}Starting ${nice(i.from + '-01', {month:'long', year:'numeric'})}</span></span>${i.payday ? '' : `<span class="num soft">${money(perMonth(i))}/mo</span>`}</button>`).join('')}</div>` : ''}
     <div class="row"><button class="btn alt" data-do="inc">${S.income.length ? 'Add a pay change' : 'Set income'}</button></div>
     <h2>Categories and monthly limits</h2><p class="soft">Leave a limit blank if you don't want one.</p><div class="list">${S.cats.map(c =>
     `<div class="edit"><input aria-label="Category name" data-name="${esc(c.id)}" value="${esc(c.name)}">${c.kind === 'spend'
