@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Budget</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Budget">
+<style>
+:root{--bg:#f3f5f1;--card:#fff;--ink:#17231d;--soft:#5b6a61;--line:#dbe1da;--main:#1c6b4a;--onmain:#fff;--over:#b23a26;--track:#e4e9e2}
+@media (prefers-color-scheme:dark){:root{--bg:#111814;--card:#1a231e;--ink:#e9efea;--soft:#9dada3;--line:#2d3932;--main:#6fcf9f;--onmain:#0d1c14;--over:#ff8f7a;--track:#2a352f}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 0 calc(84px + env(safe-area-inset-bottom))}
+main,.period{max-width:620px;margin:auto;padding:0 16px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;min-height:44px}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+h1{font-size:19px;margin:0;text-align:center;flex:1}
+h2{font-size:17px;margin:28px 0 10px}
+p{margin:8px 0}
+.soft{color:var(--soft);font-size:14px}
+.note{font-size:15px;font-style:italic}
+.note.add{color:var(--main);font-style:normal;font-weight:600}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.period{padding-top:12px}
+.nav{display:flex;align-items:center}
+.nav button{width:44px;font-size:24px}
+.seg{display:flex;background:var(--track);border-radius:10px;padding:3px;margin-top:6px}
+.seg button{flex:1;min-height:38px;border-radius:8px}
+.seg [aria-pressed=true]{background:var(--card);font-weight:600}
+.cal{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.cal button{display:flex;flex-direction:column;align-items:stretch;text-align:left;min-width:0;min-height:92px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.cal button.now{border:2px solid var(--main);padding:9px}
+.cal b{font-size:17px}
+.cal .bar{margin:auto 0 0;height:6px}
+.cal small{font-size:12px;color:var(--soft)}
+.cal small.over{color:var(--over)}
+.big{font-size:46px;font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:24px 0 4px}
+.btn{background:var(--main);color:var(--onmain);border-radius:12px;padding:0 18px;font-weight:600}
+.btn.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.btn.bad{background:none;color:var(--over);padding:0 8px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.list{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.item{display:flex;gap:12px;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:12px 14px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item>span:first-child{min-width:0;overflow-wrap:anywhere}
+.catrow{padding:12px 14px;border-bottom:1px solid var(--line)}
+.catrow:last-child{border:0}
+.between{display:flex;justify-content:space-between;gap:12px}
+.bar{height:8px;background:var(--track);border-radius:4px;overflow:hidden;margin:8px 0 4px}
+.bar i{display:block;height:100%;background:var(--main)}
+.over{color:var(--over)} .bar i.over{background:var(--over)}
+.sort{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chips button{border:1px solid var(--line);border-radius:22px;padding:0 14px;background:var(--bg)}
+.tabs{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom);z-index:2}
+.tabs button{flex:1;max-width:155px;min-height:56px;padding:0 2px;color:var(--soft);font-size:13px}
+.tabs [aria-current=page]{color:var(--main);font-weight:700}
+input,select{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+input[type=checkbox]{width:22px;min-height:22px;flex:none}
+label{display:block;margin-top:12px;font-size:14px}
+label:not(.check)>input,label>select{display:block;margin-top:6px}
+label.check{display:flex;gap:10px;align-items:center}
+dialog{border:0;border-radius:16px;background:var(--card);color:var(--ink);width:min(440px,calc(100% - 32px));padding:20px}
+dialog::backdrop{background:#0008}
+.edit{display:grid;grid-template-columns:1fr 100px 44px;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);align-items:center}
+.edit:last-child{border:0}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(72px + env(safe-area-inset-bottom));max-width:480px;margin:auto;background:var(--ink);color:var(--bg);border-radius:12px;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;z-index:3}
+#toast button{font-weight:700;text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="period" id="period">
+  <div class="nav"><button id="prev" aria-label="Previous">‹</button><h1 id="label"></h1><button id="next" aria-label="Next">›</button></div>
+  <div class="seg"><button data-span="week">Week</button><button data-span="month">Month</button><button data-span="year">Year</button></div>
+  <div class="cal" id="cal" hidden></div>
+</div>
+<main id="view"></main>
+<nav class="tabs" aria-label="Main">
+  <button data-tab="home">Overview</button><button data-tab="sort">Sort</button><button data-tab="savings">Savings</button><button data-tab="all">Transactions</button><button data-tab="setup">Setup</button>
+</nav>
+<div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+<input type="file" id="csv" multiple hidden>
+<input type="file" id="restore" hidden>
+<dialog id="dlg"><form method="dialog" id="form">
+  <strong id="dlgTitle"></strong>
+  <label>Note (optional)<input name="note" maxlength="200" placeholder="What was this for?"></label>
+  <label>Description<input name="desc" required></label>
+  <label>Amount<input name="amt" inputmode="decimal" required></label>
+  <label>Type<select name="dir"><option value="out">Money out</option><option value="in">Money in</option></select></label>
+  <label>Date<input name="date" type="date" required></label>
+  <label>Category<select name="cat"></select></label>
+  <label class="check" id="allWrap"><input type="checkbox" name="all"><span>Use this category for everything from this merchant</span></label>
+  <div class="row"><button class="btn" value="save">Save</button><button class="btn alt" type="button" id="cancel">Cancel</button><button class="btn bad" type="button" id="del">Delete</button></div>
+</form></dialog>
+
+<dialog id="balDlg"><form method="dialog">
+  <strong>Current savings balance</strong>
+  <label>Amount<input name="amt" inputmode="decimal" required></label>
+  <p class="soft">Transfers dated after today are added when you import them.</p>
+  <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button></div>
+</form></dialog>
+<dialog id="incDlg"><form method="dialog">
+  <strong></strong>
+  <label>Take-home pay each time<input name="amt" inputmode="decimal" placeholder="0.00" required></label>
+  <label>How often<select name="freq"><option value="weekly">Every week</option><option value="biweekly">Every 2 weeks</option><option value="semi">Twice a month</option><option value="monthly">Once a month</option></select></label>
+  <label>Starting<select name="from"></select></label>
+  <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="incDel">Delete</button></div>
+</form></dialog>
+<dialog id="logDlg"><form method="dialog">
+  <strong></strong>
+  <label>Type<select name="dir"><option value="in">Deposit</option><option value="out">Withdrawal</option></select></label>
+  <label>Description<input name="desc" required></label>
+  <label>Amount<input name="amt" inputmode="decimal" placeholder="0.00" required></label>
+  <label>Date<input name="date" type="date" required></label>
+  <p class="soft">Don't log transfers to or from Chase here. Those are counted when you import your Chase file.</p>
+  <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="logDel">Delete</button></div>
+</form></dialog>
+<dialog id="potDlg"><form method="dialog">
+  <strong></strong>
+  <label>Name<input name="title" placeholder="Emergency fund" required></label>
+  <label id="howWrap">Change<select name="how"><option value="add">Add money</option><option value="take">Take money out</option><option value="set">Set the amount</option></select></label>
+  <label id="potAmt">Amount<input name="amt" inputmode="decimal" placeholder="0.00"></label>
+  <p class="soft" id="restNote">This fills up on its own with whatever isn't in another bucket.</p>
+  <label>Goal (optional)<input name="goal" inputmode="decimal" placeholder="No goal"></label>
+  <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="potDel">Delete</button></div>
+</form></dialog>
+
+<script>
+// ---------- data ----------
+// Amounts are whole cents. Negative = money out, positive = money in (same as Chase).
+const KEY = 'budget-v1';
+const START = {
+  cats: [
+    ['rent','Housing','spend'],['groceries','Groceries','spend'],['eating','Eating out','spend'],
+    ['transport','Gas & transport','spend'],['bills','Bills & subscriptions','spend'],['shopping','Shopping','spend'],
+    ['health','Health','spend'],['fun','Fun & travel','spend'],['other','Other','spend'],
+    ['income','Income','income'],['savings','Savings','save'],['skip',"Transfer / don't count",'skip']
+  ].map(([id,name,kind]) => ({id,name,kind,limit:0})),
+  tx: [], rules: {}, gone: {},
+  savings: {bal: null, pots: [], log: []}
+  // bal: {amt, date, at}, pots: {id, name, amt, goal, rest}, log: {id, date, desc, amt, at} with + for money in
+};
+// Category names Chase puts in credit card exports -> ours
+const CHASE = {'Food & Drink':'eating','Groceries':'groceries','Gas':'transport','Automotive':'transport',
+  'Bills & Utilities':'bills','Shopping':'shopping','Health & Wellness':'health','Entertainment':'fun','Travel':'fun'};
+
+let S = load(), tab = 'home', span = 'month', at = today(), undo = null, editing = null, filter = 'all';
+
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (valid(d)) return migrate(d); } catch {}
+  return migrate(structuredClone(START));
+}
+function isSavings(desc) { return /ever ?bank/i.test(desc); }
+// Data saved before the Savings page existed: add the category and move EverBank into it
+function migrate(d) {
+  if (!Array.isArray(d.income)) d.income = []; // {id, from: 'YYYY-MM', amt, freq}, oldest first
+  if (!Array.isArray(d.savings?.pots)) d.savings = {bal: null, pots: []};
+  d.savings.log ||= [];
+  // One bucket holds whatever the others don't. Use an existing emergency bucket if there is one.
+  const pots = d.savings.pots;
+  if (!pots.some(p => p.rest)) {
+    const e = pots.find(p => /emergency/i.test(p.name));
+    if (e) e.rest = true; else pots.unshift({id: 'rest', name: 'Emergency fund', amt: 0, goal: 0, rest: true});
+  }
+  if (d.cats.some(c => c.kind === 'save')) return d;
+  const i = d.cats.findIndex(c => c.kind === 'skip');
+  d.cats.splice(i < 0 ? d.cats.length : i, 0, {id:'savings', name:'Savings', kind:'save', limit:0});
+  for (const m in d.rules) if (isSavings(m)) delete d.rules[m];
+  d.tx.forEach(t => { if (isSavings(t.desc)) t.cat = 'savings'; });
+  return d;
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; }
+  catch { toast("Couldn't save on this device. Export a backup from Setup."); return false; }
+}
+function valid(d) {
+  return !!d && Array.isArray(d.cats) && Array.isArray(d.tx) && !!d.rules && !!d.gone &&
+    d.cats.every(c => typeof c.id === 'string' && typeof c.name === 'string') &&
+    d.tx.every(t => /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isInteger(t.amt) && typeof t.desc === 'string');
+}
+
+// ---------- helpers ----------
+const $ = q => document.querySelector(q);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const money = c => (c / 100).toLocaleString('en-US', {style:'currency', currency:'USD'});
+function iso(d) { return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+const day = s => new Date(s + 'T12:00');
+function today() { return iso(new Date()); }
+const nice = (s, o = {month:'short', day:'numeric'}) => day(s).toLocaleDateString('en-US', o);
+const cat = id => S.cats.find(c => c.id === id);
+function cents(s) {
+  s = String(s).trim();
+  const n = parseFloat(s.replace(/[$,()\s]/g, ''));
+  return Number.isFinite(n) ? Math.round(n * 100) * (s.startsWith('(') ? -1 : 1) : NaN;
+}
+function range() {
+  const a = day(at), b = day(at);
+  if (span === 'week') { a.setDate(a.getDate() - a.getDay()); b.setTime(a); b.setDate(a.getDate() + 6); }
+  else if (span === 'year') { a.setMonth(0, 1); b.setMonth(11, 31); }
+  else { a.setDate(1); b.setMonth(b.getMonth() + 1, 0); }
+  return [iso(a), iso(b)];
+}
+function inRange() { const [a,b] = range(); return S.tx.filter(t => t.date >= a && t.date <= b); }
+
+// "TST* CHIPOTLE 1234 HOUSTON TX" -> "CHIPOTLE HOUSTON TX", so repeat visits group together
+function merchant(desc) {
+  let s = desc.toUpperCase().replace(/^(SQ|TST|SP|PY|PAYPAL) ?\*\s*/, '').split('*')[0];
+  const words = s.replace(/[^A-Z0-9&.' ]/g, ' ').split(/\s+/).filter(w => w && !/\d/.test(w));
+  return words.slice(0, 4).join(' ') || desc.toUpperCase().trim();
+}
+
+// Zelles to the same person can be for different things, so they're sorted one at a time and never remembered
+const isZelle = desc => /\bzelle\b/i.test(desc);
+
+// ---------- Chase import ----------
+function parseCSV(text) {
+  const rows = []; let row = [], cell = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i+1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (cell || row.length) rows.push([...row, cell]); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) rows.push([...row, cell]);
+  return rows;
+}
+function readChase(text, name = '') {
+  const rows = parseCSV(text).map(r => r.map(c => c.trim()));
+  const h = rows.findIndex(r => { const l = r.map(c => c.toLowerCase()); return l.includes('description') && l.includes('amount'); });
+  if (h < 0) throw new Error('not a Chase CSV');
+  const head = rows[h].map(c => c.toLowerCase());
+  const col = (...names) => names.map(n => head.indexOf(n)).find(i => i >= 0) ?? -1;
+  const D = col('transaction date','posting date','post date','date'), N = col('description'), A = col('amount'), T = col('type'), C = col('category');
+  if (D < 0) throw new Error('no date column');
+  const acct = (name.match(/chase(\d{4})/i) || [])[1] || (head.includes('posting date') ? 'bank' : 'card');
+  const seen = {}, out = []; let bad = 0;
+  for (const r of rows.slice(h + 1)) {
+    const m = (r[D] || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/), amt = cents(r[A] ?? '');
+    if (!m || Number.isNaN(amt) || !r[N]) { bad++; continue; }
+    const date = m[3] + '-' + m[1].padStart(2,'0') + '-' + m[2].padStart(2,'0');
+    // Two identical purchases on one day are both real, so number the repeats
+    const key = [acct, date, r[N], amt].join('|');
+    seen[key] = (seen[key] || 0) + 1;
+    out.push({id: key + '|' + seen[key], date, desc: r[N].replace(/\s+/g, ' '), amt, type: r[T] || '', chase: r[C] || ''});
+  }
+  return {rows: out, bad};
+}
+function guess(t) {
+  if (isZelle(t.desc)) return null;
+  const known = S.rules[merchant(t.desc)];
+  if (known && cat(known)) return known;
+  if (isSavings(t.desc)) return 'savings';
+  if (/^payment$/i.test(t.type) || /payment to chase card|online transfer|payment thank you/i.test(t.desc)) return cat('skip') ? 'skip' : null;
+  return cat(CHASE[t.chase]) ? CHASE[t.chase] : null;
+}
+async function importFiles(files) {
+  const before = JSON.stringify(S), have = new Set(S.tx.map(t => t.id));
+  let added = 0, dup = 0, bad = 0, failed = [], latest = '';
+  for (const f of files) {
+    try {
+      const r = readChase(await f.text(), f.name); bad += r.bad;
+      for (const t of r.rows) {
+        if (have.has(t.id) || S.gone[t.id]) { dup++; continue; }
+        have.add(t.id); added++;
+        if (t.date > latest) latest = t.date;
+        S.tx.push({id:t.id, date:t.date, desc:t.desc, amt:t.amt, cat:guess(t)});
+      }
+    } catch { failed.push(f.name); }
+  }
+  if (latest) at = latest;
+  const todo = S.tx.filter(t => !t.cat).length;
+  if (added && todo) tab = 'sort';
+  const msg = [];
+  if (added || dup) msg.push(`Added ${added}` + (dup ? `, skipped ${dup} already imported` : ''));
+  if (bad) msg.push(`${bad} row${bad > 1 ? 's' : ''} couldn't be read`);
+  if (failed.length) msg.push(`${failed.join(', ')} isn't a Chase CSV. Choose CSV when you download from Chase.`);
+  const ok = save(); render();
+  if (ok) toast(msg.join('. ') || 'No transactions in that file', added ? before : null);
+}
+
+// ---------- screens ----------
+function render() {
+  const [a,b] = range(), todo = S.tx.filter(t => !t.cat).length;
+  $('#label').textContent = span === 'year' ? a.slice(0,4) : span === 'month' ? nice(a, {month:'long', year:'numeric'}) : nice(a) + ' – ' + nice(b);
+  $('#period').hidden = ['sort','savings','setup'].includes(tab);
+  $('#cal').hidden = span !== 'year';
+  if (span === 'year') $('#cal').innerHTML = calendar(a.slice(0,4));
+  document.querySelectorAll('[data-span]').forEach(e => e.setAttribute('aria-pressed', e.dataset.span === span));
+  document.querySelectorAll('[data-tab]').forEach(e => {
+    e.dataset.tab === tab ? e.setAttribute('aria-current','page') : e.removeAttribute('aria-current');
+    if (e.dataset.tab === 'sort') e.textContent = todo ? `Sort (${todo})` : 'Sort';
+  });
+  $('#view').innerHTML = {home, sort, savings, all, setup}[tab]();
+}
+const importBtn = '<button class="btn" data-do="import">Import Chase CSV</button>';
+
+// ---------- income ----------
+const FREQ = {weekly: ['every week', 52/12], biweekly: ['every 2 weeks', 26/12], semi: ['twice a month', 2], monthly: ['once a month', 1]};
+const perMonth = i => Math.round(i.amt * FREQ[i.freq][1]);
+// Pay for a month is the latest entry that had started by then (0 before the first one)
+function incomeFor(month) { const i = S.income.filter(i => i.from <= month).at(-1); return i ? perMonth(i) : 0; }
+function planLine() {
+  const inc = incomeFor(today().slice(0,7)), lim = S.cats.reduce((s,c) => s + (c.kind === 'spend' ? c.limit : 0), 0);
+  if (!lim) return '';
+  if (!inc) return `Your limits add up to ${money(lim)} a month.`;
+  return `Your limits add up to ${money(lim)} of ${money(inc)} monthly income, ` + (lim > inc ? `which is ${money(lim - inc)} too much.` : `leaving ${money(inc - lim)}.`);
+}
+
+// Twelve months: spending, a bar compared with the year's highest month, and any limits passed
+function calendar(year) {
+  const ms = Array.from({length: 12}, (_, i) => ({key: `${year}-${String(i + 1).padStart(2,'0')}`, spent: 0, any: false, todo: 0, cats: {}}));
+  for (const t of S.tx) {
+    if (t.date.slice(0,4) !== year) continue;
+    const m = ms[+t.date.slice(5,7) - 1], c = cat(t.cat);
+    if (!c) m.todo++;
+    else if (c.kind === 'spend') { m.any = true; m.spent -= t.amt; m.cats[c.id] = (m.cats[c.id] || 0) - t.amt; }
+  }
+  const top = Math.max(1, ...ms.map(m => m.spent)), now = today().slice(0,7);
+  return ms.map(m => {
+    const over = S.cats.filter(c => c.kind === 'spend' && c.limit && m.cats[c.id] > c.limit).length;
+    const inc = incomeFor(m.key), broke = inc && m.spent > inc;
+    const whole = (m.spent / 100).toLocaleString('en-US', {style:'currency', currency:'USD', maximumFractionDigits: 0});
+    return `<button data-month="${m.key}" class="${m.key === now ? 'now' : ''}"><span>${nice(m.key + '-01', {month:'short'})}</span>
+      <b class="num">${m.any ? whole : '–'}</b>${broke ? '<small class="over">Over income</small>' : over ? `<small class="over">${over} over limit</small>` : m.todo ? `<small>${m.todo} to sort</small>` : ''}
+      <span class="bar"><i class="${over || broke ? 'over' : ''}" style="width:${Math.max(0, m.spent / top * 100)}%"></i></span></button>`;
+  }).join('');
+}
+
+function home() {
+  if (!S.tx.length) return `<h2>Bring in your transactions</h2>
+    <p>On chase.com, open an account, choose the download icon above your activity, and pick <b>CSV</b>. Then import that file here.</p>
+    <p class="soft">Your transactions are saved only on this device.</p>
+    <div class="row">${importBtn}<button class="btn alt" data-do="add">Add one by hand</button></div>`;
+  const sums = {}; let unsorted = 0, spent = 0, income = 0;
+  for (const t of inRange()) {
+    const c = cat(t.cat);
+    if (!c) { unsorted++; continue; }
+    sums[c.id] = (sums[c.id] || 0) + t.amt;
+    if (c.kind === 'spend') spent -= t.amt;
+    if (c.kind === 'income') income += t.amt;
+  }
+  const limits = span === 'month';
+  // For a year, only count pay for months that have started
+  const months = span === 'year' ? Array.from({length: 12}, (_, i) => at.slice(0,5) + String(i + 1).padStart(2,'0')).filter(m => m <= today().slice(0,7)) : [at.slice(0,7)];
+  const pay = span === 'week' ? 0 : months.reduce((s,m) => s + incomeFor(m), 0), left = pay - spent;
+  const rows = S.cats.filter(c => c.kind === 'spend' && (sums[c.id] || (limits && c.limit)))
+    .sort((x,y) => (sums[x.id] || 0) - (sums[y.id] || 0)).map(c => {
+      const used = -(sums[c.id] || 0), lim = limits ? c.limit : 0, over = lim && used > lim;
+      const pct = Math.max(0, Math.min(100, lim ? used / lim * 100 : spent > 0 ? used / spent * 100 : 0));
+      return `<div class="catrow"><div class="between"><span>${esc(c.name)}</span><b class="num">${money(used)}</b></div>
+        <div class="bar"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></div>
+        ${lim ? `<div class="soft ${over ? 'over' : ''}">${over ? money(used - lim) + ' over' : money(lim - used) + ' left'} of ${money(lim)}</div>` : ''}</div>`;
+    }).join('');
+  return `<div class="big num">${money(spent)}</div><div class="soft">spent${pay ? ` of ${money(pay)} income${span === 'year' ? ' so far' : ''}` : ''}${income ? ` · ${money(income)} came into Chase` : ''}</div>
+    ${pay ? `<div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.max(0, Math.min(100, spent / pay * 100))}%"></i></div><p class="${left < 0 ? 'over' : ''}"><b class="num">${money(Math.abs(left))}</b> ${left < 0 ? 'more than you earned' : 'left to save or spend'}</p>` : ''}
+    ${unsorted ? `<p>${unsorted} transaction${unsorted > 1 ? 's' : ''} in this ${span} still need${unsorted > 1 ? '' : 's'} sorting and ${unsorted > 1 ? "aren't" : "isn't"} counted yet.</p>` : ''}
+    <div class="row">${importBtn}${unsorted ? '<button class="btn alt" data-tab="sort">Sort now</button>' : ''}${S.income.length ? '' : '<button class="btn alt" data-do="inc">Set income</button>'}</div>
+    <h2>Where it went</h2>${rows ? `<div class="list">${rows}</div>` : `<p class="soft">Nothing sorted for this ${span} yet.</p>`}`;
+}
+function groups() {
+  const g = {};
+  for (const t of S.tx) if (!t.cat && !isZelle(t.desc)) (g[merchant(t.desc)] ||= []).push(t);
+  return Object.entries(g).sort((a,b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
+}
+function sort() {
+  const g = groups(), z = S.tx.filter(t => !t.cat && isZelle(t.desc)).sort((a,b) => a.date < b.date ? 1 : -1);
+  const chips = attrs => `<div class="chips">${S.cats.map(c => `<button data-pick="${esc(c.id)}" ${attrs}>${esc(c.name)}</button>`).join('')}</div>`;
+  const zelles = z.length ? `<h2>Zelle</h2><p class="soft">Add a note if you like, then pick a category. Each one is sorted on its own.</p>` + z.map(t =>
+    `<section class="sort"><div class="between"><b>${esc(t.desc.replace(/(\s+\S*\d\S*)+$/, ''))}</b><b class="num">${money(t.amt)}</b></div>
+    <div class="soft">${nice(t.date)} · ${t.amt < 0 ? 'Sent' : 'Received'}</div>
+    <label>Note<input data-note="${esc(t.id)}" maxlength="200" placeholder="What was this for?" value="${esc(t.note || '')}"></label>
+    ${chips(`data-one="${esc(t.id)}"`)}</section>`).join('') : '';
+  if (!g.length && !z.length) return `<h2>All sorted</h2><p class="soft">New merchants show up here after you import. Ones you've sorted before are filled in for you.</p><div class="row">${importBtn}</div>`;
+  return zelles + (g.length ? `<h2>Sort by merchant</h2><p class="soft">Pick a category once and it's remembered for next time.</p>` + g.map(([m,ts]) =>
+    `<section class="sort"><div class="between"><b>${esc(m)}</b><b class="num">${money(ts.reduce((s,t) => s + t.amt, 0))}</b></div>
+    <div class="soft">${ts.length > 1 ? ts.length + ' transactions, latest ' : ''}${nice(ts.map(t => t.date).sort().at(-1))} · ${esc(ts[0].desc)}</div>
+    ${chips(`data-m="${esc(m)}"`)}</section>`).join('') : '');
+}
+function matches(t) {
+  if (filter === 'in') return t.amt > 0;
+  if (filter === 'out') return t.amt < 0;
+  if (filter === 'none') return !t.cat;
+  return filter === 'all' || t.cat === filter;
+}
+function all() {
+  if (!['all','in','out','none'].includes(filter) && !cat(filter)) filter = 'all'; // its category was removed
+  const ts = inRange().filter(matches).sort((a,b) => a.date < b.date ? 1 : -1);
+  const opt = (v, name) => `<option value="${esc(v)}" ${v === filter ? 'selected' : ''}>${esc(name)}</option>`;
+  return `<label>Show<select id="filter">${opt('all','All transactions')}${opt('out','Money out')}${opt('in','Money in')}${opt('none','Not sorted')}
+      <optgroup label="Categories">${S.cats.map(c => opt(c.id, c.name)).join('')}</optgroup></select></label>
+    <div class="row"><button class="btn alt" data-do="add">Add by hand</button></div>
+    <h2 class="between"><span>${ts.length} transaction${ts.length === 1 ? '' : 's'}</span>${filter !== 'all' && ts.length ? `<span class="num">${money(ts.reduce((s,t) => s + t.amt, 0))}</span>` : ''}</h2>` +
+    (ts.length ? `<div class="list">${ts.map(t => `<button class="item" data-edit="${esc(t.id)}"><span>${esc(t.desc)}<br><span class="soft">${nice(t.date)} · ${esc(cat(t.cat)?.name || 'Not sorted')}</span>${t.note ? `<br><span class="note">${esc(t.note)}</span>` : ''}</span><span class="num">${money(t.amt)}</span></button>`).join('')}</div>`
+      : `<p class="soft">Nothing ${filter === 'all' ? '' : 'matches this filter '}in this ${span}.</p>`);
+}
+// Everything that moved savings, newest first, with + for money in.
+// Chase shows the opposite sign (a withdrawal from savings is + in Chase), so it's flipped here.
+function activity() {
+  return [...S.tx.filter(t => cat(t.cat)?.kind === 'save').map(t => ({id: t.id, date: t.date, desc: t.desc, note: t.note, amt: -t.amt, chase: true})), ...S.savings.log]
+    .sort((a,b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0));
+}
+// Chase transfers count from the day after the balance was entered.
+// Things logged by hand on that same day count if they were logged afterwards.
+function counts(x, b) { return x.date > b.date || (!x.chase && x.date === b.date && x.at > (b.at || 0)); }
+function balance() {
+  const b = S.savings.bal; if (!b) return null;
+  const since = activity().filter(x => counts(x, b)).reduce((s,t) => s + t.amt, 0);
+  return {total: b.amt + since, since, date: b.date};
+}
+// What the emergency (rest) bucket holds: the balance minus every other bucket
+function leftover() { return (balance()?.total || 0) - S.savings.pots.reduce((s,p) => s + (p.rest ? 0 : p.amt), 0); }
+function savings() {
+  const b = balance(), ts = activity();
+  let out;
+  if (!b) out = `<h2>How much is in savings right now?</h2><p class="soft">Enter your current balance, then split it into buckets like an emergency fund or a trip.</p>
+    <div class="row"><button class="btn" data-do="bal">Enter balance</button></div>`;
+  else {
+    const free = leftover(), rest = S.savings.pots.find(p => p.rest);
+    const pots = S.savings.pots.map(p => p.rest ? {...p, amt: Math.max(0, free)} : p);
+    out = `<div class="big num">${money(b.total)}</div><div class="soft">in savings · balance entered ${nice(b.date)}${b.since ? `, ${money(Math.abs(b.since))} ${b.since > 0 ? 'added' : 'taken out'} since` : ''}</div>
+    <div class="row"><button class="btn" data-do="log">Add deposit</button><button class="btn alt" data-do="bal">Update balance</button></div>
+    <h2>Buckets</h2><p class="${free < 0 ? 'over' : ''}">${free < 0 ? `Your other buckets add up to <b>${money(-free)}</b> more than you have. Take money out of one to match.` : `Anything not in another bucket goes to ${esc(rest.name)}.`}</p>
+    ${pots.length ? `<div class="list">${pots.map(p => `<button class="item" data-pot="${esc(p.id)}"><span style="flex:1"><span class="between"><span>${esc(p.name)}</span><b class="num">${money(p.amt)}</b></span>${p.goal
+      ? `<span class="bar" style="display:block"><i style="width:${Math.min(100, p.amt / p.goal * 100)}%"></i></span><span class="soft">${p.amt >= p.goal ? 'Goal reached' : money(p.goal - p.amt) + ' to go'} · goal ${money(p.goal)}</span>` : ''}</span></button>`).join('')}</div>` : ''}<div class="row"><button class="btn alt" data-do="pot">Add bucket</button></div>`;
+  }
+  if (!ts.length) return out;
+  const months = {};
+  for (const x of ts) { const m = months[x.date.slice(0,7)] ||= {in: 0, out: 0}; x.amt > 0 ? m.in += x.amt : m.out -= x.amt; }
+  const sign = n => (n > 0 ? '+' : '') + money(n);
+  return out + `<h2>By month</h2><div class="list">${Object.entries(months).map(([m,v]) => `<div class="item"><span>${nice(m + '-01', {month:'long', year:'numeric'})}<br><span class="soft">${money(v.in)} in · ${money(v.out)} out</span></span><b class="num">${sign(v.in - v.out)}</b></div>`).join('')}</div>
+    <h2>Activity</h2><div class="list">${ts.map(x => `<button class="item" ${x.chase ? 'data-edit' : 'data-log'}="${esc(x.id)}"><span>${esc(x.desc)}<br><span class="soft">${nice(x.date, {month:'short', day:'numeric', year:'numeric'})} · ${x.chase ? (x.amt > 0 ? 'From Chase' : 'Withdrawn to Chase') : 'Added by hand'}</span>${x.note ? `<br><span class="note">${esc(x.note)}</span>` : x.chase && x.amt < 0 ? '<br><span class="note add">Add a note</span>' : ''}</span><span class="num">${sign(x.amt)}</span></button>`).join('')}</div>`;
+}
+function setup() {
+  return `<h2>Income</h2><p class="soft">Your take-home pay. If it changes, add the new amount with the month it starts.</p>
+    ${S.income.length ? `<div class="list">${S.income.map(i => `<button class="item" data-inc="${esc(i.id)}"><span>${money(i.amt)} ${FREQ[i.freq][0]}<br><span class="soft">Starting ${nice(i.from + '-01', {month:'long', year:'numeric'})}</span></span><span class="num soft">${money(perMonth(i))}/mo</span></button>`).join('')}</div>` : ''}
+    <div class="row"><button class="btn alt" data-do="inc">${S.income.length ? 'Add a pay change' : 'Set income'}</button></div>
+    <h2>Categories and monthly limits</h2><p class="soft">Leave a limit blank if you don't want one.</p><div class="list">${S.cats.map(c =>
+    `<div class="edit"><input aria-label="Category name" data-name="${esc(c.id)}" value="${esc(c.name)}">${c.kind === 'spend'
+      ? `<input aria-label="Monthly limit for ${esc(c.name)}" inputmode="decimal" placeholder="No limit" data-limit="${esc(c.id)}" value="${c.limit ? c.limit / 100 : ''}"><button data-drop="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">✕</button>` : '<span></span><span></span>'}</div>`).join('')}</div>
+    <p class="soft" id="plan">${planLine()}</p>
+    <div class="row"><button class="btn alt" data-do="addcat">Add category</button></div>
+    <h2>Backup</h2><p class="soft">Your data is saved only on this device. Deleting the app deletes it too, so export a copy now and then.</p>
+    <div class="row"><button class="btn" data-do="export">Export backup</button><button class="btn alt" data-do="restore">Restore backup</button></div>`;
+}
+
+// ---------- actions ----------
+let timer;
+function toast(msg, snapshot = null) {
+  undo = snapshot; $('#toast span').textContent = msg; $('#toast button').hidden = !snapshot; $('#toast').hidden = false;
+  clearTimeout(timer); timer = setTimeout(() => $('#toast').hidden = true, 7000);
+}
+function change(msg, fn) { const before = JSON.stringify(S); fn(); const ok = save(); render(); if (ok) toast(msg, before); }
+
+function openEdit(t) {
+  editing = t; const f = $('#form');
+  $('#dlgTitle').textContent = t ? 'Edit transaction' : 'Add transaction';
+  f.cat.innerHTML = '<option value="">Not sorted</option>' + S.cats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  f.desc.value = t?.desc || ''; f.note.value = t?.note || ''; f.amt.value = t ? (Math.abs(t.amt) / 100).toFixed(2) : '';
+  f.dir.value = t && t.amt > 0 ? 'in' : 'out'; f.date.value = t?.date || today(); f.cat.value = t?.cat || '';
+  f.all.checked = false; $('#del').hidden = !t; $('#allWrap').hidden = !t || isZelle(t.desc);
+  $('#dlg').showModal();
+}
+$('#form').addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, n = cents(f.amt.value);
+  if (Number.isNaN(n)) { f.amt.setCustomValidity('Enter an amount like 12.50'); f.amt.reportValidity(); return; }
+  const v = {desc: f.desc.value.trim(), note: f.note.value.trim(), amt: Math.abs(n) * (f.dir.value === 'in' ? 1 : -1), date: f.date.value, cat: f.cat.value || null};
+  $('#dlg').close();
+  change('Saved', () => {
+    if (!editing) { S.tx.push({id: 'hand|' + Date.now() + '|' + Math.random(), ...v}); return; }
+    const m = merchant(editing.desc), all = f.all.checked && v.cat;
+    Object.assign(editing, v);
+    if (all) { S.rules[m] = v.cat; S.tx.forEach(t => { if (merchant(t.desc) === m) t.cat = v.cat; }); }
+  });
+});
+$('#form').amt.addEventListener('input', e => e.target.setCustomValidity(''));
+$('#cancel').onclick = () => $('#dlg').close();
+$('#del').onclick = () => { $('#dlg').close(); change('Deleted', () => { S.gone[editing.id] = 1; S.tx = S.tx.filter(t => t !== editing); }); };
+
+// Reads a money box: blank is 0, anything that isn't a positive amount shows an error
+function amount(input) {
+  const n = input.value.trim() ? cents(input.value) : 0;
+  if (n >= 0) return n;
+  input.setCustomValidity('Enter an amount like 250 or 250.50'); input.reportValidity(); return null;
+}
+document.querySelectorAll('#balDlg input, #incDlg input, #logDlg input, #potDlg input').forEach(i => i.addEventListener('input', () => i.setCustomValidity('')));
+let pay = null;
+function openInc(i) {
+  pay = i; const f = $('#incDlg form'), now = today().slice(0,7), list = [];
+  for (let n = -12; n <= 3; n++) { const d = day(now + '-01'); d.setMonth(d.getMonth() + n); list.push(iso(d).slice(0,7)); }
+  if (i && !list.includes(i.from)) list.unshift(i.from);
+  $('#incDlg strong').textContent = i ? 'Edit income' : S.income.length ? 'Add a pay change' : 'Set income';
+  f.from.innerHTML = list.map(m => `<option value="${m}">${nice(m + '-01', {month:'long', year:'numeric'})}</option>`).join('');
+  f.amt.value = i ? (i.amt / 100).toFixed(2) : ''; f.freq.value = i?.freq || S.income.at(-1)?.freq || 'biweekly'; f.from.value = i?.from || now;
+  $('#incDel').hidden = !i; $('#incDlg').showModal();
+}
+$('#incDlg form').addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target, n = amount(f.amt); if (n === null) return;
+  if (!n) { f.amt.setCustomValidity('Enter an amount'); f.amt.reportValidity(); return; }
+  const v = {id: pay?.id || 'i' + Date.now(), amt: n, freq: f.freq.value, from: f.from.value};
+  $('#incDlg').close();
+  // One entry per month: saving the same start month replaces it
+  change('Income saved', () => { S.income = [...S.income.filter(i => i !== pay && i.from !== v.from), v].sort((a,b) => a.from < b.from ? -1 : 1); });
+});
+$('#incDel').onclick = () => { $('#incDlg').close(); change('Income deleted', () => { S.income = S.income.filter(i => i !== pay); }); };
+let entry = null;
+function openLog(x) {
+  entry = x; const f = $('#logDlg form'), last = S.savings.log.filter(l => l.amt > 0).at(-1);
+  $('#logDlg strong').textContent = x ? 'Edit savings entry' : 'Add to savings';
+  const from = x || last; // a new entry starts from your last deposit, so a repeat paycheck is quick
+  f.dir.value = x && x.amt < 0 ? 'out' : 'in'; f.desc.value = from?.desc || 'Paycheck';
+  f.amt.value = from ? (Math.abs(from.amt) / 100).toFixed(2) : ''; f.date.value = x?.date || today();
+  $('#logDel').hidden = !x; $('#logDlg').showModal();
+}
+$('#logDlg form').addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target, n = amount(f.amt); if (n === null) return;
+  if (!n) { f.amt.setCustomValidity('Enter an amount'); f.amt.reportValidity(); return; }
+  const v = {desc: f.desc.value.trim() || 'Deposit', amt: f.dir.value === 'out' ? -n : n, date: f.date.value};
+  $('#logDlg').close();
+  const b = S.savings.bal, x = {...v, at: entry?.at || Date.now()};
+  change(counts(x, b) ? 'Saved' : `Saved, but your balance didn't change because this is from before you entered it on ${nice(b.date)}`, () => {
+    if (entry) Object.assign(entry, v); else S.savings.log.push({id: 'log' + Date.now(), ...x});
+  });
+});
+$('#logDel').onclick = () => { $('#logDlg').close(); change('Deleted', () => { S.savings.log = S.savings.log.filter(l => l !== entry); }); };
+let pot = null;
+function openBal() {
+  const b = balance(); $('#balDlg form').amt.value = b ? (b.total / 100).toFixed(2) : ''; $('#balDlg').showModal();
+}
+$('#balDlg form').addEventListener('submit', e => {
+  e.preventDefault(); const n = amount(e.target.amt); if (n === null) return;
+  $('#balDlg').close(); change('Balance updated', () => { S.savings.bal = {amt: n, date: today(), at: Date.now()}; });
+});
+function openPot(p) {
+  pot = p; const f = $('#potDlg form');
+  $('#potDlg strong').textContent = p ? `${p.name}: ${money(p.rest ? Math.max(0, leftover()) : p.amt)}` : 'New bucket';
+  f.title.value = p?.name || ''; f.amt.value = ''; f.goal.value = p?.goal ? p.goal / 100 : ''; f.how.value = 'add';
+  $('#howWrap').hidden = $('#potDel').hidden = !p || !!p.rest;
+  $('#potAmt').hidden = !!p?.rest; $('#restNote').hidden = !p?.rest; $('#potDlg').showModal();
+}
+$('#potDlg form').addEventListener('submit', e => {
+  e.preventDefault(); const f = e.target, n = amount(f.amt), goal = n === null ? null : amount(f.goal);
+  if (goal === null) return;
+  const had = pot?.amt || 0, blank = !f.amt.value.trim();
+  const amt = blank ? had : f.how.value === 'set' ? n : f.how.value === 'take' ? had - n : had + n;
+  if (amt < 0) { f.amt.setCustomValidity(`This bucket only has ${money(had)}`); f.amt.reportValidity(); return; }
+  $('#potDlg').close();
+  change('Bucket saved', () => {
+    const v = {name: f.title.value.trim() || 'Bucket', amt, goal};
+    if (pot) Object.assign(pot, v); else S.savings.pots.push({id: 'p' + Date.now(), ...v});
+  });
+});
+$('#potDel').onclick = () => { $('#potDlg').close(); change(`Bucket deleted. Its money is back in ${S.savings.pots.find(p => p.rest).name}.`, () => { S.savings.pots = S.savings.pots.filter(p => p !== pot); }); };
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+
+async function exportBackup() {
+  const file = new File([JSON.stringify(S)], `budget-backup-${today()}.json`, {type: 'application/json'});
+  if (navigator.maxTouchPoints && navigator.canShare?.({files: [file]})) {
+    try { await navigator.share({files: [file]}); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const ACT = {
+  import: () => $('#csv').click(), restore: () => $('#restore').click(), export: exportBackup, add: () => openEdit(null), bal: openBal, inc: () => openInc(null), log: () => openLog(null), pot: () => openPot(null),
+  addcat: () => change('Category added. Rename it in the list.', () => S.cats.splice(S.cats.findLastIndex(c => c.kind === 'spend') + 1, 0, {id: 'c' + Date.now(), name: 'New category', kind: 'spend', limit: 0}))
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.tab) { tab = d.tab; render(); scrollTo(0,0); }
+  else if (d.span) { span = d.span; render(); }
+  else if (d.month) { at = d.month + '-01'; span = 'month'; render(); scrollTo(0,0); }
+  else if (d.do) ACT[d.do]();
+  else if (d.one) { const t = S.tx.find(t => t.id === d.one); change(`Sorted as ${cat(d.pick).name}`, () => { t.cat = d.pick; }); }
+  else if (d.pick) change(`${d.m} → ${cat(d.pick).name}`, () => { S.rules[d.m] = d.pick; S.tx.forEach(t => { if (!t.cat && merchant(t.desc) === d.m) t.cat = d.pick; }); });
+  else if (d.edit) openEdit(S.tx.find(t => t.id === d.edit));
+  else if (d.log) openLog(S.savings.log.find(l => l.id === d.log));
+  else if (d.inc) openInc(S.income.find(i => i.id === d.inc));
+  else if (d.pot) openPot(S.savings.pots.find(p => p.id === d.pot));
+  else if (d.drop) change('Removed. Its transactions need sorting again.', () => {
+    S.cats = S.cats.filter(c => c.id !== d.drop); S.tx.forEach(t => { if (t.cat === d.drop) t.cat = null; });
+    for (const m in S.rules) if (S.rules[m] === d.drop) delete S.rules[m];
+  });
+});
+document.addEventListener('change', e => {
+  const t = e.target, d = t.dataset;
+  if (t.id === 'filter') { filter = t.value; render(); $('#filter').focus(); return; }
+  if (d.name || d.limit || d.note) $('#toast').hidden = true; // an older Undo would wipe this edit
+  if (d.name) { if (t.value.trim()) { cat(d.name).name = t.value.trim(); save(); } else t.value = cat(d.name).name; }
+  if (d.note) { S.tx.find(x => x.id === d.note).note = t.value.trim(); save(); }
+  if (d.limit) { const n = cents(t.value || 0); cat(d.limit).limit = n > 0 ? n : 0; t.value = n > 0 ? n / 100 : ''; save(); $('#plan').textContent = planLine(); }
+});
+function step(n) { const d = day(at); if (span === 'week') d.setDate(d.getDate() + 7*n); else if (span === 'year') d.setFullYear(d.getFullYear() + n, d.getMonth(), 1); else d.setMonth(d.getMonth() + n, 1); at = iso(d); render(); }
+$('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
+$('#toast button').onclick = () => { if (undo) { S = JSON.parse(undo); save(); render(); } $('#toast').hidden = true; };
+$('#csv').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) await importFiles(f); };
+$('#restore').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let d; try { d = JSON.parse(await f.text()); } catch {}
+  if (!valid(d)) return toast("That isn't a backup from this app.");
+  change('Backup restored', () => { S = migrate(d); });
+};
+render();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
