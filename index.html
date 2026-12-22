@@ -10,8 +10,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Budget">
 <style>
-:root{color-scheme:light dark;--bg:#f3f5f1;--card:#fff;--ink:#17231d;--soft:#5b6a61;--line:#dbe1da;--main:#1c6b4a;--onmain:#fff;--over:#b23a26;--track:#e4e9e2}
-@media (prefers-color-scheme:dark){:root{--bg:#111814;--card:#1a231e;--ink:#e9efea;--soft:#9dada3;--line:#2d3932;--main:#6fcf9f;--onmain:#0d1c14;--over:#ff8f7a;--track:#2a352f}}
+:root{color-scheme:light dark;--bg:#f3f5f1;--card:#fff;--ink:#17231d;--soft:#5b6a61;--line:#dbe1da;--main:#1c6b4a;--onmain:#fff;--over:#b23a26;--track:#e4e9e2;--save:#3a6ea8}
+@media (prefers-color-scheme:dark){:root{--bg:#111814;--card:#1a231e;--ink:#e9efea;--soft:#9dada3;--line:#2d3932;--main:#6fcf9f;--onmain:#0d1c14;--over:#ff8f7a;--track:#2a352f;--save:#8bb8f0}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 0 calc(84px + env(safe-area-inset-bottom))}
@@ -62,9 +62,10 @@ details[open] summary{border-bottom:1px solid var(--line)}
 .catrow{padding:12px 14px;border-bottom:1px solid var(--line)}
 .catrow:last-child{border:0}
 .between{display:flex;justify-content:space-between;gap:12px}
-.bar{height:8px;background:var(--track);border-radius:4px;overflow:hidden;margin:8px 0 4px}
+.bar{display:flex;height:8px;background:var(--track);border-radius:4px;overflow:hidden;margin:8px 0 4px}
 .bar i{display:block;height:100%;background:var(--main)}
 .over{color:var(--over)} .bar i.over{background:var(--over)}
+.bar i.sv{background:var(--save)} .sv-text{color:var(--save);font-size:14px}
 .sort{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .chips button{border:1px solid var(--line);border-radius:22px;padding:0 14px;background:var(--bg)}
@@ -109,6 +110,7 @@ dialog::backdrop{background:#0008}
   <label>Type<select name="dir"><option value="out">Money out</option><option value="in">Money in</option></select></label>
   <label>Date<input name="date" type="date" required></label>
   <label>Category<select name="cat"></select></label>
+  <label id="useWrap">What was it for?<select name="use"></select></label>
   <label class="check" id="allWrap"><input type="checkbox" name="all"><span>Use this category for everything from this merchant</span></label>
   <div class="row"><button class="btn" value="save">Save</button><button class="btn alt" type="button" id="splitBtn">Split</button><button class="btn alt" type="button" id="cancel">Cancel</button><button class="btn bad" type="button" id="del">Delete</button></div>
 </form></dialog>
@@ -152,6 +154,14 @@ dialog::backdrop{background:#0008}
   <p class="soft">Don't log transfers to or from Chase here. Those are counted when you import your Chase file.</p>
   <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="logDel">Delete</button></div>
 </form></dialog>
+<dialog id="perDlg"><form method="dialog">
+  <strong></strong>
+  <div id="perRows"></div>
+  <p class="between"><span id="perRestName"></span><b class="num" id="perRest"></b></p>
+  <p class="soft">This happens on each payday. A bucket with a goal stops filling once it gets there.</p>
+  <p class="over" id="perErr" role="alert"></p>
+  <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button></div>
+</form></dialog>
 <dialog id="potDlg"><form method="dialog">
   <strong></strong>
   <label>Name<input name="title" placeholder="Emergency fund" required></label>
@@ -165,7 +175,7 @@ dialog::backdrop{background:#0008}
 <script>
 // ---------- data ----------
 // Amounts are whole cents. Negative = money out, positive = money in (same as Chase).
-const VERSION = 'Dec 22, 2026 (d)'; // shown at the bottom of Setup
+const VERSION = 'Dec 22, 2026 (f)'; // shown at the bottom of Setup
 const KEY = 'budget-v1';
 const START = {
   cats: [
@@ -176,7 +186,8 @@ const START = {
   ].map(([id,name,kind]) => ({id,name,kind,limit:0})),
   tx: [], rules: {}, gone: {},
   savings: {bal: null, pots: [], log: []}
-  // bal: {amt, date, at}, pots: {id, name, amt, goal, rest}, log: {id, date, desc, amt, at} with + for money in
+  // bal: {amt, date, at}, pots: {id, name, amt, goal, rest, per} where per = added from each paycheck
+  // log: {id, date, desc, amt, at, parts} with + for money in; parts = [{pot, amt}] a paycheck put in buckets
 };
 // Category names Chase puts in credit card exports -> ours
 const CHASE = {'Food & Drink':'eating','Groceries':'groceries','Gas':'transport','Automotive':'transport',
@@ -382,6 +393,16 @@ function paydays(i, a, b) {
   return out;
 }
 const nextPayday = i => { const a = today() > i.from + '-01' ? today() : i.from + '-01'; return paydays(i, a, addDays(a, 40))[0]; };
+// Puts each bucket's share of a paycheck in it. A bucket stops at its goal; what's left stays in the emergency bucket
+function fillBuckets(total, pots = S.savings.pots) {
+  const parts = [];
+  for (const p of pots) {
+    if (p.rest || !p.per) continue;
+    const n = Math.min(p.per, total, p.goal ? Math.max(0, p.goal - p.amt) : p.per);
+    if (n > 0) { p.amt += n; total -= n; parts.push({pot: p.id, amt: n}); }
+  }
+  return parts;
+}
 // Logs the savings part of each payday that has passed since the last check. Returns true if it added any
 function autoDeposits() {
   const sv = S.savings, now = today(); if (!sv.bal) return false;
@@ -392,7 +413,7 @@ function autoDeposits() {
     for (const d of paydays(i, a, stop < now ? stop : now)) {
       // Skip it if it's already there, or was logged by hand within a few days
       if (sv.log.some(l => l.id === 'auto|' + d || (!l.auto && l.amt === i.save && Math.abs(day(l.date) - day(d)) < 4 * 864e5))) continue;
-      sv.log.push({id: 'auto|' + d, date: d, desc: 'Paycheck', amt: i.save, at: Date.now(), auto: true}); any = true;
+      sv.log.push({id: 'auto|' + d, date: d, desc: 'Paycheck', amt: i.save, at: Date.now(), auto: true, parts: fillBuckets(i.save)}); any = true;
     }
   });
   if (!(sv.autoTo > now)) sv.autoTo = now;
@@ -449,12 +470,13 @@ function home() {
     <p>On chase.com, open an account, choose the download icon above your activity, and pick <b>CSV</b>. Then import that file here.</p>
     <p class="soft">Your transactions are saved only on this device.</p>
     <div class="row">${importBtn}<button class="btn alt" data-do="add">Add one by hand</button></div>`;
-  const sums = {}; let unsorted = 0, spent = 0, income = 0;
+  const sums = {}, fromSv = {}, unsaid = []; let unsorted = 0, spent = 0, income = 0;
   for (const t of inRange()) {
     const c = cat(t.cat);
     if (!c) { unsorted++; continue; }
     sums[c.id] = (sums[c.id] || 0) + t.amt;
     if (c.kind === 'spend') spent -= t.amt;
+    if (isWithdrawal(t)) { const u = usedFor(t); if (u) fromSv[u.id] = (fromSv[u.id] || 0) + t.amt; else unsaid.push(t); }
     if (c.kind === 'income') income += t.amt;
   }
   const limits = span === 'month';
@@ -468,16 +490,22 @@ function home() {
   const rows = S.cats.filter(c => c.kind === 'spend' && (sums[c.id] || (limits && c.limit)))
     .sort((x,y) => (sums[x.id] || 0) - (sums[y.id] || 0)).map(c => {
       const used = -(sums[c.id] || 0), lim = limits ? c.limit : 0, over = lim && used > lim;
+      const sv = Math.max(0, Math.min(used, fromSv[c.id] || 0)); // can't cover more than was spent
       const pct = Math.max(0, Math.min(100, lim ? used / lim * 100 : spent > 0 ? used / spent * 100 : 0));
       return `<div class="catrow"><div class="between"><span>${esc(c.name)}</span><b class="num">${money(used)}</b></div>
-        <div class="bar"><i class="${over ? 'over' : ''}" style="width:${pct}%"></i></div>
+        <div class="bar">${sv ? `<i class="sv" style="width:${pct * sv / used}%"></i>` : ''}<i class="${over ? 'over' : ''}" style="width:${sv ? pct * (used - sv) / used : pct}%"></i></div>
+        ${sv ? `<div class="sv-text">${money(sv)} paid from savings</div>` : ''}
         ${lim ? `<div class="soft ${over ? 'over' : ''}">${over ? money(used - lim) + ' over' : money(lim - used) + ' left'} of ${money(lim)}</div>` : ''}</div>`;
     }).join('');
+  const took = Object.entries(fromSv).sort((a,b) => b[1] - a[1]), all$ = took.reduce((s,x) => s + x[1], 0) + unsaid.reduce((s,t) => s + t.amt, 0);
+  const svList = !all$ ? '' : `<h2 class="between"><span>Taken from savings</span><span class="num">${money(all$)}</span></h2><div class="list">${took.map(([id,n]) =>
+      `<div class="item"><span>${esc(cat(id).name)}${n > -(sums[id] || 0) ? `<br><span class="soft">${money(n - Math.max(0, -(sums[id] || 0)))} not spent in this category yet</span>` : ''}</span><span class="num">${money(n)}</span></div>`).join('')}${unsaid.map(t =>
+      `<button class="item" data-edit="${esc(t.id)}"><span>${esc(t.note || 'Withdrawal')}<br><span class="soft">${nice(t.date)}</span> · <span class="note add">Choose what it was for</span></span><span class="num">${money(t.amt)}</span></button>`).join('')}</div>`;
   return `<div class="big num">${money(spent)}</div><div class="soft">spent${showPay ? ` of ${money(room)} ${hasSave ? 'available' : 'income'}${span === 'year' ? ' so far' : ''}` : ''}${income ? ` · ${money(income)} came into Chase` : ''}</div>
     ${showPay ? `<div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.max(0, Math.min(100, room > 0 ? spent / room * 100 : 100))}%"></i></div><p class="${left < 0 ? 'over' : ''}"><b class="num">${money(Math.abs(left))}</b> ${left < 0 ? hasSave ? 'more than you had to spend' : 'more than you earned' : hasSave ? 'left to spend' : 'left to save or spend'}</p>${hasSave || seen.length ? payLine : ''}` : ''}
     ${unsorted ? `<p>${unsorted} transaction${unsorted > 1 ? 's' : ''} in this ${span} still need${unsorted > 1 ? '' : 's'} sorting and ${unsorted > 1 ? "aren't" : "isn't"} counted yet.</p>` : ''}
     <div class="row">${importBtn}${unsorted ? '<button class="btn alt" data-tab="sort">Sort now</button>' : ''}${S.income.length ? '' : '<button class="btn alt" data-do="inc">Set income</button>'}</div>
-    <h2>Where it went</h2>${rows ? `<div class="list">${rows}</div>` : `<p class="soft">Nothing sorted for this ${span} yet.</p>`}`;
+    <h2>Where it went</h2>${rows ? `<div class="list">${rows}</div>` : `<p class="soft">Nothing sorted for this ${span} yet.</p>`}${svList}`;
 }
 function groups() {
   const g = {};
@@ -519,7 +547,7 @@ function all() {
 // Everything that moved savings, newest first, with + for money in.
 // Chase shows the opposite sign (a withdrawal from savings is + in Chase), so it's flipped here.
 function activity() {
-  return [...S.tx.filter(t => cat(t.cat)?.kind === 'save').map(t => ({id: t.id, date: t.date, desc: t.desc, note: t.note, amt: -t.amt, chase: true})), ...S.savings.log]
+  return [...S.tx.filter(t => cat(t.cat)?.kind === 'save').map(t => ({id: t.id, date: t.date, desc: t.desc, note: t.note, use: usedFor(t)?.name, amt: -t.amt, chase: true})), ...S.savings.log]
     .sort((a,b) => a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0));
 }
 // Chase transfers count from the day after the balance was entered.
@@ -532,6 +560,36 @@ function balance() {
 }
 // What the emergency (rest) bucket holds: the balance minus every other bucket
 function leftover() { return (balance()?.total || 0) - S.savings.pots.reduce((s,p) => s + (p.rest ? 0 : p.amt), 0); }
+const payNow = () => [payIn(today().slice(0,7)), ...S.income].find(i => i?.save && i.payday);
+// Runs every payday from tomorrow to the end of a month on copies of the buckets, following pay changes
+function project(total, month) {
+  const end = day(month + '-01'); end.setMonth(end.getMonth() + 1, 0);
+  const from = addDays(today(), 1), to = iso(end), pots = S.savings.pots.map(p => ({...p})); let n = 0, added = 0;
+  S.income.forEach((i, k) => {
+    if (!i.save || !i.payday) return;
+    const next = S.income[k + 1], stop = next ? addDays(next.from + '-01', -1) : to, a = i.from + '-01' > from ? i.from + '-01' : from;
+    for (const d of paydays(i, a, stop < to ? stop : to)) { n++; added += i.save; fillBuckets(i.save, pots); }
+  });
+  const rest = pots.find(p => p.rest); rest.amt = total + added - pots.reduce((s,p) => s + (p.rest ? 0 : p.amt), 0);
+  return {n, added, total: total + added, pots};
+}
+function projection(total) {
+  if (!payNow()) return '';
+  const now = today().slice(0,7), list = Array.from({length: 25}, (_, n) => { const d = day(now + '-01'); d.setMonth(d.getMonth() + n); return iso(d).slice(0,7); });
+  const to = list.includes(S.savings.projTo) ? S.savings.projTo : list[6], r = project(total, to);
+  return `<h2>Projected savings</h2><label>By the end of<select id="proj">${list.map(m => `<option value="${m}" ${m === to ? 'selected' : ''}>${nice(m + '-01', {month:'long', year:'numeric'})}</option>`).join('')}</select></label>
+    <div class="big num" style="font-size:34px;margin-top:16px">${money(r.total)}</div><p class="soft">${r.n ? `${plural(r.n, 'more paycheck')}, adding ${money(r.added)}` : 'No more paychecks before then'}. Assumes you don't take anything out.</p>
+    <div class="list">${r.pots.map(p => `<div class="item"><span>${esc(p.name)}${p.goal ? `<br><span class="soft">${p.amt >= p.goal ? 'Goal reached' : money(p.goal - p.amt) + ' short of goal'}</span>` : ''}</span><span class="num">${money(p.amt)}</span></div>`).join('')}</div>`;
+}
+function splitCard() {
+  const i = payNow(), others = S.savings.pots.filter(p => !p.rest), used = others.reduce((s,p) => s + (p.per || 0), 0), rest = S.savings.pots.find(p => p.rest);
+  let body;
+  if (!i) body = `<p class="soft">First set how much of your paycheck goes to savings.</p><div class="row"><button class="btn alt" ${S.income.length ? `data-inc="${esc((payIn(today().slice(0,7)) || S.income[0]).id)}"` : 'data-do="inc"'}>Set paycheck savings</button></div>`;
+  else if (!others.length) body = `<p class="soft">Add a bucket, then choose how much of each ${money(i.save)} goes in it.</p>`;
+  else body = `<p class="${used > i.save ? 'over' : 'soft'}">${used > i.save ? `Your split adds up to ${money(used)}, but only ${money(i.save)} goes to savings. The last buckets will come up short.`
+      : used ? `Next on ${nice(nextPayday(i))}: ${money(used)} to your buckets, ${money(i.save - used)} to ${esc(rest.name)}.` : `All ${money(i.save)} goes to ${esc(rest.name)} right now.`}</p><div class="row"><button class="btn alt" data-do="per">${used ? 'Change split' : 'Split my paycheck'}</button></div>`;
+  return `<h2>Each paycheck</h2>${body}`;
+}
 function savings() {
   const b = balance(), ts = activity();
   let out;
@@ -544,14 +602,14 @@ function savings() {
     <div class="row"><button class="btn" data-do="log">Add deposit</button><button class="btn alt" data-do="bal">Update balance</button></div>
     <h2>Buckets</h2><p class="${free < 0 ? 'over' : ''}">${free < 0 ? `Your other buckets add up to <b>${money(-free)}</b> more than you have. Take money out of one to match.` : `Anything not in another bucket goes to ${esc(rest.name)}.`}</p>
     ${pots.length ? `<div class="list">${pots.map(p => `<button class="item" data-pot="${esc(p.id)}"><span style="flex:1"><span class="between"><span>${esc(p.name)}</span><b class="num">${money(p.amt)}</b></span>${p.goal
-      ? `<span class="bar" style="display:block"><i style="width:${Math.min(100, p.amt / p.goal * 100)}%"></i></span><span class="soft">${p.amt >= p.goal ? 'Goal reached' : money(p.goal - p.amt) + ' to go'} · goal ${money(p.goal)}</span>` : ''}</span></button>`).join('')}</div>` : ''}<div class="row"><button class="btn alt" data-do="pot">Add bucket</button></div>`;
+      ? `<span class="bar" style="display:block"><i style="width:${Math.min(100, p.amt / p.goal * 100)}%"></i></span><span class="soft">${p.amt >= p.goal ? 'Goal reached' : money(p.goal - p.amt) + ' to go'} · goal ${money(p.goal)}</span>` : ''}${p.per ? `<span class="soft" style="display:block">+${money(p.per)} each paycheck${p.goal && p.amt >= p.goal ? ', paused at goal' : ''}</span>` : ''}</span></button>`).join('')}</div>` : ''}<div class="row"><button class="btn alt" data-do="pot">Add bucket</button></div>${splitCard()}${projection(b.total)}`;
   }
   if (!ts.length) return out;
   const months = {};
   for (const x of ts) { const m = months[x.date.slice(0,7)] ||= {in: 0, out: 0}; x.amt > 0 ? m.in += x.amt : m.out -= x.amt; }
   const sign = n => (n > 0 ? '+' : '') + money(n);
   return out + `<h2>By month</h2><div class="list">${Object.entries(months).map(([m,v]) => `<div class="item"><span>${nice(m + '-01', {month:'long', year:'numeric'})}<br><span class="soft">${money(v.in)} in · ${money(v.out)} out</span></span><b class="num">${sign(v.in - v.out)}</b></div>`).join('')}</div>
-    <h2>Activity</h2><div class="list">${ts.map(x => `<button class="item" ${x.chase ? 'data-edit' : 'data-log'}="${esc(x.id)}"><span>${esc(x.desc)}<br><span class="soft">${nice(x.date, {month:'short', day:'numeric', year:'numeric'})} · ${x.chase ? (x.amt > 0 ? 'From Chase' : 'Withdrawn to Chase') : x.auto ? 'Added automatically' : 'Added by hand'}</span>${x.note ? `<br><span class="note">${esc(x.note)}</span>` : x.chase && x.amt < 0 ? '<br><span class="note add">Add a note</span>' : ''}</span><span class="num">${sign(x.amt)}</span></button>`).join('')}</div>`;
+    <h2>Activity</h2><div class="list">${ts.map(x => `<button class="item" ${x.chase ? 'data-edit' : 'data-log'}="${esc(x.id)}"><span>${esc(x.desc)}<br><span class="soft">${nice(x.date, {month:'short', day:'numeric', year:'numeric'})} · ${x.chase ? (x.amt > 0 ? 'From Chase' : 'Withdrawn to Chase') + (x.use ? ` for ${esc(x.use)}` : '') : x.auto ? 'Added automatically' : 'Added by hand'}</span>${x.parts?.length ? `<br><span class="soft">${x.parts.map(q => { const p = S.savings.pots.find(p => p.id === q.pot); return p ? `${esc(p.name)} ${money(q.amt)}` : ''; }).filter(Boolean).join(' · ')}</span>` : ''}${x.note ? `<br><span class="note">${esc(x.note)}</span>` : x.chase && x.amt < 0 ? '<br><span class="note add">Add a note</span>' : ''}</span><span class="num">${sign(x.amt)}</span></button>`).join('')}</div>`;
 }
 // Transactions that came from a file. 'old' = imported before the app kept track of files
 const inFile = id => S.tx.filter(t => id === 'old' ? !t.files?.length && !t.id.startsWith('hand|') : t.files?.includes(id));
@@ -592,6 +650,11 @@ function toast(msg, snapshot = null) {
 }
 function change(msg, fn) { const before = JSON.stringify(S); fn(); const ok = save(); render(); if (ok) toast(msg, before); }
 
+// Money taken out of savings can say which category it paid for (t.use)
+const usedFor = t => t?.use ? cat(t.use) : null;
+const isWithdrawal = t => t.amt > 0 && cat(t.cat)?.kind === 'save';
+function showUse() { const f = $('#form'); $('#useWrap').hidden = !(f.dir.value === 'in' && cat(f.cat.value)?.kind === 'save'); }
+$('#form').addEventListener('change', showUse);
 function openEdit(t) {
   editing = t; const f = $('#form');
   $('#dlgTitle').textContent = t ? 'Edit transaction' : 'Add transaction';
@@ -599,6 +662,8 @@ function openEdit(t) {
   f.desc.value = t?.desc || ''; f.note.value = t?.note || ''; f.amt.value = t ? (Math.abs(t.amt) / 100).toFixed(2) : '';
   f.dir.value = t && t.amt > 0 ? 'in' : 'out'; f.date.value = t?.date || today(); f.cat.value = t?.cat || '';
   f.all.checked = false; $('#del').hidden = !t; $('#allWrap').hidden = !t || isZelle(t.desc) || !!t.split;
+  f.use.innerHTML = '<option value="">Not chosen</option>' + S.cats.filter(c => c.kind === 'spend').map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  f.use.value = usedFor(t)?.id || ''; showUse();
   $('#splitBtn').hidden = !t; $('#splitBtn').textContent = t?.split ? 'Change split' : 'Split';
   $('#dlg').showModal();
 }
@@ -606,7 +671,7 @@ $('#form').addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target, n = cents(f.amt.value);
   if (Number.isNaN(n)) { f.amt.setCustomValidity('Enter an amount like 12.50'); f.amt.reportValidity(); return; }
-  const v = {desc: f.desc.value.trim(), note: f.note.value.trim(), amt: Math.abs(n) * (f.dir.value === 'in' ? 1 : -1), date: f.date.value, cat: f.cat.value || null};
+  const v = {desc: f.desc.value.trim(), note: f.note.value.trim(), amt: Math.abs(n) * (f.dir.value === 'in' ? 1 : -1), date: f.date.value, cat: f.cat.value || null, use: $('#useWrap').hidden ? null : f.use.value || null};
   $('#dlg').close();
   change('Saved', () => {
     if (!editing) { S.tx.push({id: 'hand|' + Date.now() + '|' + Math.random(), ...v}); return; }
@@ -733,7 +798,28 @@ $('#logDlg form').addEventListener('submit', e => {
     if (entry) Object.assign(entry, v); else S.savings.log.push({id: 'log' + Date.now(), ...x});
   });
 });
-$('#logDel').onclick = () => { $('#logDlg').close(); change('Deleted', () => { S.savings.log = S.savings.log.filter(l => l !== entry); }); };
+$('#logDel').onclick = () => { $('#logDlg').close(); change('Deleted', () => {
+  (entry.parts || []).forEach(x => { const p = S.savings.pots.find(p => p.id === x.pot); if (p) p.amt = Math.max(0, p.amt - x.amt); });
+  S.savings.log = S.savings.log.filter(l => l !== entry);
+}); };
+const perBoxes = () => [...document.querySelectorAll('#perRows input')];
+const perLeft = () => payNow().save - perBoxes().reduce((s,b) => s + (cents(b.value) || 0), 0);
+function openPer() {
+  $('#perDlg strong').textContent = `Split ${money(payNow().save)}`;
+  $('#perRows').innerHTML = S.savings.pots.filter(p => !p.rest).map(p => `<label>${esc(p.name)}<input data-per="${esc(p.id)}" inputmode="decimal" placeholder="0.00" value="${p.per ? (p.per / 100).toFixed(2) : ''}"></label>`).join('');
+  $('#perRestName').textContent = S.savings.pots.find(p => p.rest).name + ' gets the rest';
+  drawPer(); $('#perDlg').showModal();
+}
+function drawPer() { const n = perLeft(); $('#perRest').textContent = money(n); $('#perRest').classList.toggle('over', n < 0); $('#perErr').textContent = ''; }
+$('#perRows').addEventListener('input', drawPer);
+$('#perDlg form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (perBoxes().some(b => b.value.trim() && !(cents(b.value) >= 0))) { $('#perErr').textContent = 'Enter amounts like 250 or 250.50.'; return; }
+  if (perLeft() < 0) { $('#perErr').textContent = `That's ${money(-perLeft())} more than goes to savings each paycheck.`; return; }
+  const vals = perBoxes().map(b => [b.dataset.per, cents(b.value) || 0]);
+  $('#perDlg').close();
+  change('Split saved', () => vals.forEach(([id, n]) => { S.savings.pots.find(p => p.id === id).per = n; }));
+});
 let pot = null;
 function openBal() {
   const b = balance(); $('#balDlg form').amt.value = b ? (b.total / 100).toFixed(2) : ''; $('#balDlg').showModal();
@@ -773,7 +859,7 @@ async function exportBackup() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 const ACT = {
-  import: () => $('#csv').click(), restore: () => $('#restore').click(), export: exportBackup, add: () => openEdit(null), bal: openBal, inc: () => openInc(null), log: () => openLog(null), pot: () => openPot(null),
+  import: () => $('#csv').click(), restore: () => $('#restore').click(), export: exportBackup, add: () => openEdit(null), bal: openBal, per: openPer, inc: () => openInc(null), log: () => openLog(null), pot: () => openPot(null),
   addcat: () => change('Category added. Rename it in the list.', () => S.cats.splice(S.cats.findLastIndex(c => c.kind === 'spend') + 1, 0, {id: 'c' + Date.now(), name: 'New category', kind: 'spend', limit: 0}))
 };
 document.addEventListener('click', e => {
@@ -798,6 +884,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const t = e.target, d = t.dataset;
   if (t.id === 'filter') { filter = t.value; render(); $('#filter').focus(); return; }
+  if (t.id === 'proj') { S.savings.projTo = t.value; $('#toast').hidden = true; save(); render(); $('#proj').focus(); return; }
   if (d.name || d.limit || d.note) $('#toast').hidden = true; // an older Undo would wipe this edit
   if (d.name) { if (t.value.trim()) { cat(d.name).name = t.value.trim(); save(); } else t.value = cat(d.name).name; }
   if (d.note) { S.tx.find(x => x.id === d.note).note = t.value.trim(); save(); }
