@@ -104,6 +104,12 @@ dialog::backdrop{background:#0008}
   <p class="soft">Transfers dated after today are added when you import them.</p>
   <div class="row"><button class="btn">Save</button><button class="btn alt" type="button" data-close>Cancel</button></div>
 </form></dialog>
+<dialog id="fileDlg"><form method="dialog">
+  <strong style="overflow-wrap:anywhere"></strong>
+  <p></p>
+  <p class="soft">If you import the file again, you'll need to redo any notes and one-off categories.</p>
+  <div class="row"><button class="btn alt" type="button" data-close>Keep</button><button class="btn bad" type="button" id="fileDel">Delete</button></div>
+</form></dialog>
 <dialog id="incDlg"><form method="dialog">
   <strong></strong>
   <label>Take-home pay each time<input name="amt" inputmode="decimal" placeholder="0.00" required></label>
@@ -158,6 +164,7 @@ function load() {
 function isSavings(desc) { return /ever ?bank/i.test(desc); }
 // Data saved before the Savings page existed: add the category and move EverBank into it
 function migrate(d) {
+  if (!Array.isArray(d.files)) d.files = []; // {id, name, at, from, to}; each transaction lists its file ids in t.files
   if (!Array.isArray(d.income)) d.income = []; // {id, from: 'YYYY-MM', amt, freq}, oldest first
   if (!Array.isArray(d.savings?.pots)) d.savings = {bal: null, pots: []};
   d.savings.log ||= [];
@@ -264,17 +271,30 @@ function guess(t) {
   if (/^payment$/i.test(t.type) || /payment to chase card|online transfer|payment thank you/i.test(t.desc)) return cat('skip') ? 'skip' : null;
   return cat(CHASE[t.chase]) ? CHASE[t.chase] : null;
 }
+// Same contents = same id, so picking a file twice doesn't list it twice
+function fileId(text) {
+  let a = 5381, b = 52711;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a, 33) ^ c; b = Math.imul(b, 31) + c | 0; }
+  return 'f' + (a >>> 0).toString(36) + (b >>> 0).toString(36);
+}
 async function importFiles(files) {
-  const before = JSON.stringify(S), have = new Set(S.tx.map(t => t.id));
+  const before = JSON.stringify(S), have = new Map(S.tx.map(t => [t.id, t]));
   let added = 0, dup = 0, bad = 0, failed = [], latest = '';
   for (const f of files) {
     try {
-      const r = readChase(await f.text(), f.name); bad += r.bad;
+      const text = await f.text(), r = readChase(text, f.name), fid = fileId(text); bad += r.bad;
+      if (r.rows.length && !S.files.some(x => x.id === fid)) {
+        const dates = r.rows.map(t => t.date).sort();
+        S.files.push({id: fid, name: f.name, at: today(), from: dates[0], to: dates.at(-1)});
+      }
       for (const t of r.rows) {
-        if (have.has(t.id) || S.gone[t.id]) { dup++; continue; }
-        have.add(t.id); added++;
+        const old = have.get(t.id);
+        if (old && !old.files?.includes(fid)) old.files = [...(old.files || []), fid]; // it's in this file too
+        if (old || S.gone[t.id]) { dup++; continue; }
+        added++;
         if (t.date > latest) latest = t.date;
-        S.tx.push({id:t.id, date:t.date, desc:t.desc, amt:t.amt, cat:guess(t)});
+        const x = {id:t.id, date:t.date, desc:t.desc, amt:t.amt, cat:guess(t), files:[fid]};
+        S.tx.push(x); have.set(t.id, x);
       }
     } catch { failed.push(f.name); }
   }
@@ -441,6 +461,16 @@ function savings() {
   return out + `<h2>By month</h2><div class="list">${Object.entries(months).map(([m,v]) => `<div class="item"><span>${nice(m + '-01', {month:'long', year:'numeric'})}<br><span class="soft">${money(v.in)} in · ${money(v.out)} out</span></span><b class="num">${sign(v.in - v.out)}</b></div>`).join('')}</div>
     <h2>Activity</h2><div class="list">${ts.map(x => `<button class="item" ${x.chase ? 'data-edit' : 'data-log'}="${esc(x.id)}"><span>${esc(x.desc)}<br><span class="soft">${nice(x.date, {month:'short', day:'numeric', year:'numeric'})} · ${x.chase ? (x.amt > 0 ? 'From Chase' : 'Withdrawn to Chase') : 'Added by hand'}</span>${x.note ? `<br><span class="note">${esc(x.note)}</span>` : x.chase && x.amt < 0 ? '<br><span class="note add">Add a note</span>' : ''}</span><span class="num">${sign(x.amt)}</span></button>`).join('')}</div>`;
 }
+// Transactions that came from a file. 'old' = imported before the app kept track of files
+const inFile = id => S.tx.filter(t => id === 'old' ? !t.files?.length && !t.id.startsWith('hand|') : t.files?.includes(id));
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const span2 = f => { const o = {month:'short', day:'numeric', year:'numeric'}; return f.from === f.to ? nice(f.from, o) : `${nice(f.from, o)} – ${nice(f.to, o)}`; };
+function fileList() {
+  const list = [...S.files].reverse(), old = inFile('old').length;
+  if (!list.length && !old) return '<p class="soft">Files you import will be listed here.</p>';
+  return `<p class="soft">Tap a file to delete it and its transactions.</p><div class="list">${list.map(f => `<button class="item" data-file="${esc(f.id)}"><span>${esc(f.name)}<br><span class="soft">${span2(f)} · imported ${nice(f.at)}</span></span><span class="num soft">${plural(inFile(f.id).length, 'item')}</span></button>`).join('')}${old
+    ? `<button class="item" data-file="old"><span>Earlier imports<br><span class="soft">From before the app kept track of files</span></span><span class="num soft">${plural(old, 'item')}</span></button>` : ''}</div>`;
+}
 function setup() {
   return `<h2>Income</h2><p class="soft">Your take-home pay. If it changes, add the new amount with the month it starts.</p>
     ${S.income.length ? `<div class="list">${S.income.map(i => `<button class="item" data-inc="${esc(i.id)}"><span>${money(i.amt)} ${FREQ[i.freq][0]}<br><span class="soft">Starting ${nice(i.from + '-01', {month:'long', year:'numeric'})}</span></span><span class="num soft">${money(perMonth(i))}/mo</span></button>`).join('')}</div>` : ''}
@@ -450,6 +480,7 @@ function setup() {
       ? `<input aria-label="Monthly limit for ${esc(c.name)}" inputmode="decimal" placeholder="No limit" data-limit="${esc(c.id)}" value="${c.limit ? c.limit / 100 : ''}"><button data-drop="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">✕</button>` : '<span></span><span></span>'}</div>`).join('')}</div>
     <p class="soft" id="plan">${planLine()}</p>
     <div class="row"><button class="btn alt" data-do="addcat">Add category</button></div>
+    <h2>Imported files</h2>${fileList()}
     <h2>Backup</h2><p class="soft">Your data is saved only on this device. Deleting the app deletes it too, so export a copy now and then.</p>
     <div class="row"><button class="btn" data-do="export">Export backup</button><button class="btn alt" data-do="restore">Restore backup</button></div>`;
 }
@@ -495,6 +526,27 @@ function amount(input) {
   input.setCustomValidity('Enter an amount like 250 or 250.50'); input.reportValidity(); return null;
 }
 document.querySelectorAll('#balDlg input, #incDlg input, #logDlg input, #potDlg input').forEach(i => i.addEventListener('input', () => i.setCustomValidity('')));
+let fileOpen = null;
+// Splits a file's transactions into ones that go and ones another file also has
+function fileSplit(id) {
+  const all = inFile(id), gone = all.filter(t => id === 'old' || t.files.length === 1);
+  return {gone, kept: all.length - gone.length};
+}
+function openFile(id) {
+  fileOpen = id; const {gone, kept} = fileSplit(id), notes = gone.filter(t => t.note).length;
+  $('#fileDlg strong').textContent = id === 'old' ? 'Delete earlier imports?' : `Delete ${S.files.find(f => f.id === id).name}?`;
+  $('#fileDlg p').textContent = `This removes ${plural(gone.length, 'transaction')}` + (notes ? `, including ${notes} with a note` : '') + '.' +
+    (kept ? ` ${plural(kept, 'other')} will stay because ${kept === 1 ? "it's" : "they're"} also in another file you imported.` : '');
+  $('#fileDlg').showModal();
+}
+$('#fileDel').onclick = () => {
+  $('#fileDlg').close(); const id = fileOpen, gone = new Set(fileSplit(id).gone);
+  change(`Deleted. Removed ${plural(gone.size, 'transaction')}.`, () => {
+    S.tx = S.tx.filter(t => !gone.has(t));
+    S.tx.forEach(t => { if (t.files) t.files = t.files.filter(f => f !== id); });
+    S.files = S.files.filter(f => f.id !== id);
+  });
+};
 let pay = null;
 function openInc(i) {
   pay = i; const f = $('#incDlg form'), now = today().slice(0,7), list = [];
@@ -586,6 +638,7 @@ document.addEventListener('click', e => {
   else if (d.pick) change(`${d.m} → ${cat(d.pick).name}`, () => { S.rules[d.m] = d.pick; S.tx.forEach(t => { if (!t.cat && merchant(t.desc) === d.m) t.cat = d.pick; }); });
   else if (d.edit) openEdit(S.tx.find(t => t.id === d.edit));
   else if (d.log) openLog(S.savings.log.find(l => l.id === d.log));
+  else if (d.file) openFile(d.file);
   else if (d.inc) openInc(S.income.find(i => i.id === d.inc));
   else if (d.pot) openPot(S.savings.pots.find(p => p.id === d.pot));
   else if (d.drop) change('Removed. Its transactions need sorting again.', () => {
