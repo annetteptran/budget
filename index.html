@@ -48,6 +48,17 @@ p{margin:8px 0}
 .item{display:flex;gap:12px;justify-content:space-between;align-items:center;width:100%;text-align:left;padding:12px 14px;border-bottom:1px solid var(--line)}
 .item:last-child{border-bottom:0}
 .item>span:first-child{min-width:0;overflow-wrap:anywhere}
+.split{color:var(--main);font-weight:600;padding:0;margin-top:8px}
+.part{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.part .between{align-items:center}
+.part .between button{color:var(--over);font-size:14px;min-height:32px}
+details.list{margin-bottom:10px}
+summary{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:52px;padding:0 14px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary b::before{content:'›';display:inline-block;width:18px}
+details[open] summary b::before{transform:rotate(90deg) translateX(2px)}
+details[open] summary{border-bottom:1px solid var(--line)}
+.back{color:var(--main);font-weight:600;padding:0 8px 0 0;margin-top:12px}
 .catrow{padding:12px 14px;border-bottom:1px solid var(--line)}
 .catrow:last-child{border:0}
 .between{display:flex;justify-content:space-between;gap:12px}
@@ -95,7 +106,7 @@ dialog::backdrop{background:#0008}
   <label>Date<input name="date" type="date" required></label>
   <label>Category<select name="cat"></select></label>
   <label class="check" id="allWrap"><input type="checkbox" name="all"><span>Use this category for everything from this merchant</span></label>
-  <div class="row"><button class="btn" value="save">Save</button><button class="btn alt" type="button" id="cancel">Cancel</button><button class="btn bad" type="button" id="del">Delete</button></div>
+  <div class="row"><button class="btn" value="save">Save</button><button class="btn alt" type="button" id="splitBtn">Split</button><button class="btn alt" type="button" id="cancel">Cancel</button><button class="btn bad" type="button" id="del">Delete</button></div>
 </form></dialog>
 
 <dialog id="balDlg"><form method="dialog">
@@ -109,6 +120,14 @@ dialog::backdrop{background:#0008}
   <p></p>
   <p class="soft">If you import the file again, you'll need to redo any notes and one-off categories.</p>
   <div class="row"><button class="btn alt" type="button" data-close>Keep</button><button class="btn bad" type="button" id="fileDel">Delete</button></div>
+</form></dialog>
+<dialog id="splitDlg"><form method="dialog">
+  <strong></strong>
+  <p class="soft">The last part is always whatever's left.</p>
+  <div id="parts"></div>
+  <button type="button" class="split" id="addPart">+ Add another part</button>
+  <p class="over" id="splitErr" role="alert"></p>
+  <div class="row"><button class="btn">Save split</button><button class="btn alt" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="unsplit">Undo split</button></div>
 </form></dialog>
 <dialog id="incDlg"><form method="dialog">
   <strong></strong>
@@ -224,6 +243,10 @@ function merchant(desc) {
 // Zelles to the same person can be for different things, so they're sorted one at a time and never remembered
 const isZelle = desc => /\bzelle\b/i.test(desc);
 
+// A split transaction is stored as several ordinary ones sharing t.split (the original id), so every total just works
+const siblings = t => t.split ? S.tx.filter(x => x.split === t.split) : [t];
+const partOf = t => t.split ? ` · part of ${money(Math.abs(siblings(t).reduce((s,x) => s + x.amt, 0)))}` : '';
+
 // ---------- Chase import ----------
 function parseCSV(text) {
   const rows = []; let row = [], cell = '', quoted = false;
@@ -289,7 +312,7 @@ async function importFiles(files) {
       }
       for (const t of r.rows) {
         const old = have.get(t.id);
-        if (old && !old.files?.includes(fid)) old.files = [...(old.files || []), fid]; // it's in this file too
+        if (old && !old.files?.includes(fid)) siblings(old).forEach(x => x.files = [...(x.files || []), fid]); // it's in this file too
         if (old || S.gone[t.id]) { dup++; continue; }
         added++;
         if (t.date > latest) latest = t.date;
@@ -313,15 +336,15 @@ async function importFiles(files) {
 function render() {
   const [a,b] = range(), todo = S.tx.filter(t => !t.cat).length;
   $('#label').textContent = span === 'year' ? a.slice(0,4) : span === 'month' ? nice(a, {month:'long', year:'numeric'}) : nice(a) + ' – ' + nice(b);
-  $('#period').hidden = ['sort','savings','setup'].includes(tab);
+  $('#period').hidden = ['sort','savings','setup','files'].includes(tab);
   $('#cal').hidden = span !== 'year';
   if (span === 'year') $('#cal').innerHTML = calendar(a.slice(0,4));
   document.querySelectorAll('[data-span]').forEach(e => e.setAttribute('aria-pressed', e.dataset.span === span));
-  document.querySelectorAll('[data-tab]').forEach(e => {
-    e.dataset.tab === tab ? e.setAttribute('aria-current','page') : e.removeAttribute('aria-current');
+  document.querySelectorAll('.tabs [data-tab]').forEach(e => {
+    e.dataset.tab === (tab === 'files' ? 'setup' : tab) ? e.setAttribute('aria-current','page') : e.removeAttribute('aria-current');
     if (e.dataset.tab === 'sort') e.textContent = todo ? `Sort (${todo})` : 'Sort';
   });
-  $('#view').innerHTML = {home, sort, savings, all, setup}[tab]();
+  $('#view').innerHTML = {home, sort, savings, all, setup, files}[tab]();
 }
 const importBtn = '<button class="btn" data-do="import">Import Chase CSV</button>';
 
@@ -394,13 +417,14 @@ function groups() {
   return Object.entries(g).sort((a,b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
 }
 function sort() {
-  const g = groups(), z = S.tx.filter(t => !t.cat && isZelle(t.desc)).sort((a,b) => a.date < b.date ? 1 : -1);
+  const g = groups(), z = S.tx.filter(t => !t.cat && isZelle(t.desc)).sort((a,b) => b.date.localeCompare(a.date));
   const chips = attrs => `<div class="chips">${S.cats.map(c => `<button data-pick="${esc(c.id)}" ${attrs}>${esc(c.name)}</button>`).join('')}</div>`;
   const zelles = z.length ? `<h2>Zelle</h2><p class="soft">Add a note if you like, then pick a category. Each one is sorted on its own.</p>` + z.map(t =>
     `<section class="sort"><div class="between"><b>${esc(t.desc.replace(/(\s+\S*\d\S*)+$/, ''))}</b><b class="num">${money(t.amt)}</b></div>
-    <div class="soft">${nice(t.date)} · ${t.amt < 0 ? 'Sent' : 'Received'}</div>
+    <div class="soft">${nice(t.date)} · ${t.amt < 0 ? 'Sent' : 'Received'}${partOf(t)}</div>
     <label>Note<input data-note="${esc(t.id)}" maxlength="200" placeholder="What was this for?" value="${esc(t.note || '')}"></label>
-    ${chips(`data-one="${esc(t.id)}"`)}</section>`).join('') : '';
+    ${chips(`data-one="${esc(t.id)}"`)}
+    <button class="split" data-split="${esc(t.id)}">${t.split ? 'Change split' : 'Split into parts'}</button></section>`).join('') : '';
   if (!g.length && !z.length) return `<h2>All sorted</h2><p class="soft">New merchants show up here after you import. Ones you've sorted before are filled in for you.</p><div class="row">${importBtn}</div>`;
   return zelles + (g.length ? `<h2>Sort by merchant</h2><p class="soft">Pick a category once and it's remembered for next time.</p>` + g.map(([m,ts]) =>
     `<section class="sort"><div class="between"><b>${esc(m)}</b><b class="num">${money(ts.reduce((s,t) => s + t.amt, 0))}</b></div>
@@ -415,13 +439,13 @@ function matches(t) {
 }
 function all() {
   if (!['all','in','out','none'].includes(filter) && !cat(filter)) filter = 'all'; // its category was removed
-  const ts = inRange().filter(matches).sort((a,b) => a.date < b.date ? 1 : -1);
+  const ts = inRange().filter(matches).sort((a,b) => b.date.localeCompare(a.date));
   const opt = (v, name) => `<option value="${esc(v)}" ${v === filter ? 'selected' : ''}>${esc(name)}</option>`;
   return `<label>Show<select id="filter">${opt('all','All transactions')}${opt('out','Money out')}${opt('in','Money in')}${opt('none','Not sorted')}
       <optgroup label="Categories">${S.cats.map(c => opt(c.id, c.name)).join('')}</optgroup></select></label>
     <div class="row"><button class="btn alt" data-do="add">Add by hand</button></div>
     <h2 class="between"><span>${ts.length} transaction${ts.length === 1 ? '' : 's'}</span>${filter !== 'all' && ts.length ? `<span class="num">${money(ts.reduce((s,t) => s + t.amt, 0))}</span>` : ''}</h2>` +
-    (ts.length ? `<div class="list">${ts.map(t => `<button class="item" data-edit="${esc(t.id)}"><span>${esc(t.desc)}<br><span class="soft">${nice(t.date)} · ${esc(cat(t.cat)?.name || 'Not sorted')}</span>${t.note ? `<br><span class="note">${esc(t.note)}</span>` : ''}</span><span class="num">${money(t.amt)}</span></button>`).join('')}</div>`
+    (ts.length ? `<div class="list">${ts.map(t => `<button class="item" data-edit="${esc(t.id)}"><span>${esc(t.desc)}<br><span class="soft">${nice(t.date)} · ${esc(cat(t.cat)?.name || 'Not sorted')}${partOf(t)}</span>${t.note ? `<br><span class="note">${esc(t.note)}</span>` : ''}</span><span class="num">${money(t.amt)}</span></button>`).join('')}</div>`
       : `<p class="soft">Nothing ${filter === 'all' ? '' : 'matches this filter '}in this ${span}.</p>`);
 }
 // Everything that moved savings, newest first, with + for money in.
@@ -465,12 +489,18 @@ function savings() {
 const inFile = id => S.tx.filter(t => id === 'old' ? !t.files?.length && !t.id.startsWith('hand|') : t.files?.includes(id));
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const span2 = f => { const o = {month:'short', day:'numeric', year:'numeric'}; return f.from === f.to ? nice(f.from, o) : `${nice(f.from, o)} – ${nice(f.to, o)}`; };
-function fileList() {
-  const list = [...S.files].reverse(), old = inFile('old').length;
-  if (!list.length && !old) return '<p class="soft">Files you import will be listed here.</p>';
-  return `<p class="soft">Tap a file to delete it and its transactions.</p><div class="list">${list.map(f => `<button class="item" data-file="${esc(f.id)}"><span>${esc(f.name)}<br><span class="soft">${span2(f)} · imported ${nice(f.at)}</span></span><span class="num soft">${plural(inFile(f.id).length, 'item')}</span></button>`).join('')}${old
-    ? `<button class="item" data-file="old"><span>Earlier imports<br><span class="soft">From before the app kept track of files</span></span><span class="num soft">${plural(old, 'item')}</span></button>` : ''}</div>`;
+const folded = {}; // months opened or closed on the files page
+function files() {
+  const old = inFile('old').length, months = {};
+  for (const f of S.files) (months[f.to.slice(0,7)] ||= []).push(f);
+  const keys = Object.keys(months).sort().reverse();
+  const row = f => `<button class="item" data-file="${esc(f.id)}"><span>${esc(f.name)}<br><span class="soft">${span2(f)} · imported ${nice(f.at)}</span></span><span class="num soft">${plural(inFile(f.id).length, 'item')}</span></button>`;
+  return `<button class="back" data-tab="setup">‹ Setup</button><h2 style="margin-top:4px">Imported files</h2>
+    <p class="soft">${keys.length || old ? 'Grouped by the last date in each file. Tap a file to delete it and its transactions.' : 'Files you import will be listed here.'}</p>
+    ${keys.map((k,n) => `<details class="list" data-fold="${k}" ${folded[k] ?? n === 0 ? 'open' : ''}><summary><b>${nice(k + '-01', {month:'long', year:'numeric'})}</b><span class="soft">${plural(months[k].length, 'file')}</span></summary>${months[k].sort((a,b) => a.to < b.to ? 1 : -1).map(row).join('')}</details>`).join('')}
+    ${old ? `<div class="list"><button class="item" data-file="old"><span>Earlier imports<br><span class="soft">From before the app kept track of files</span></span><span class="num soft">${plural(old, 'item')}</span></button></div>` : ''}`;
 }
+document.addEventListener('toggle', e => { const k = e.target.dataset?.fold; if (k) folded[k] = e.target.open; }, true);
 function setup() {
   return `<h2>Income</h2><p class="soft">Your take-home pay. If it changes, add the new amount with the month it starts.</p>
     ${S.income.length ? `<div class="list">${S.income.map(i => `<button class="item" data-inc="${esc(i.id)}"><span>${money(i.amt)} ${FREQ[i.freq][0]}<br><span class="soft">Starting ${nice(i.from + '-01', {month:'long', year:'numeric'})}</span></span><span class="num soft">${money(perMonth(i))}/mo</span></button>`).join('')}</div>` : ''}
@@ -480,7 +510,7 @@ function setup() {
       ? `<input aria-label="Monthly limit for ${esc(c.name)}" inputmode="decimal" placeholder="No limit" data-limit="${esc(c.id)}" value="${c.limit ? c.limit / 100 : ''}"><button data-drop="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">✕</button>` : '<span></span><span></span>'}</div>`).join('')}</div>
     <p class="soft" id="plan">${planLine()}</p>
     <div class="row"><button class="btn alt" data-do="addcat">Add category</button></div>
-    <h2>Imported files</h2>${fileList()}
+    <h2>Imported files</h2><div class="list"><button class="item" data-tab="files"><span>${S.files.length ? plural(S.files.length, 'file') : inFile('old').length ? 'Earlier imports' : 'No files yet'}${S.files.length ? `<br><span class="soft">Last imported ${nice(S.files.at(-1).at)}</span>` : ''}</span><span class="soft">View ›</span></button></div>
     <h2>Backup</h2><p class="soft">Your data is saved only on this device. Deleting the app deletes it too, so export a copy now and then.</p>
     <div class="row"><button class="btn" data-do="export">Export backup</button><button class="btn alt" data-do="restore">Restore backup</button></div>`;
 }
@@ -499,7 +529,8 @@ function openEdit(t) {
   f.cat.innerHTML = '<option value="">Not sorted</option>' + S.cats.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   f.desc.value = t?.desc || ''; f.note.value = t?.note || ''; f.amt.value = t ? (Math.abs(t.amt) / 100).toFixed(2) : '';
   f.dir.value = t && t.amt > 0 ? 'in' : 'out'; f.date.value = t?.date || today(); f.cat.value = t?.cat || '';
-  f.all.checked = false; $('#del').hidden = !t; $('#allWrap').hidden = !t || isZelle(t.desc);
+  f.all.checked = false; $('#del').hidden = !t; $('#allWrap').hidden = !t || isZelle(t.desc) || !!t.split;
+  $('#splitBtn').hidden = !t; $('#splitBtn').textContent = t?.split ? 'Change split' : 'Split';
   $('#dlg').showModal();
 }
 $('#form').addEventListener('submit', e => {
@@ -512,7 +543,7 @@ $('#form').addEventListener('submit', e => {
     if (!editing) { S.tx.push({id: 'hand|' + Date.now() + '|' + Math.random(), ...v}); return; }
     const m = merchant(editing.desc), all = f.all.checked && v.cat;
     Object.assign(editing, v);
-    if (all) { S.rules[m] = v.cat; S.tx.forEach(t => { if (merchant(t.desc) === m) t.cat = v.cat; }); }
+    if (all) { S.rules[m] = v.cat; S.tx.forEach(t => { if (merchant(t.desc) === m && !t.split) t.cat = v.cat; }); }
   });
 });
 $('#form').amt.addEventListener('input', e => e.target.setCustomValidity(''));
@@ -526,6 +557,50 @@ function amount(input) {
   input.setCustomValidity('Enter an amount like 250 or 250.50'); input.reportValidity(); return null;
 }
 document.querySelectorAll('#balDlg input, #incDlg input, #logDlg input, #potDlg input').forEach(i => i.addEventListener('input', () => i.setCustomValidity('')));
+let whole = null, parts = []; // the transactions being split, and the rows in the form
+const wholeAmt = () => whole.reduce((s,t) => s + t.amt, 0);
+const restAmt = () => Math.abs(wholeAmt()) - parts.slice(0,-1).reduce((s,p) => s + (cents(p.amt) || 0), 0);
+function openSplit(t) {
+  whole = siblings(t);
+  parts = whole.map(x => ({amt: (Math.abs(x.amt) / 100).toFixed(2), cat: x.cat || '', note: x.note || ''}));
+  if (parts.length === 1) { parts[0].amt = ''; parts.push({amt: '', cat: '', note: ''}); }
+  $('#splitDlg strong').textContent = `Split ${money(Math.abs(wholeAmt()))}`;
+  $('#unsplit').hidden = whole.length < 2; $('#splitErr').textContent = '';
+  drawParts(); $('#splitDlg').showModal();
+}
+function drawParts() {
+  $('#parts').innerHTML = parts.map((p,i) => { const last = i === parts.length - 1; return `<div class="part">
+    <div class="between"><b>Part ${i + 1}${last ? ' · <span class="num" id="rest"></span>' : ''}</b>${parts.length > 2 ? `<button type="button" data-cut="${i}" aria-label="Remove part ${i + 1}">Remove</button>` : ''}</div>
+    ${last ? '' : `<label>Amount<input data-part="${i}" data-field="amt" inputmode="decimal" placeholder="0.00" value="${esc(p.amt)}"></label>`}
+    <label>Category<select data-part="${i}" data-field="cat"><option value="">Not sorted</option>${S.cats.map(c => `<option value="${esc(c.id)}" ${c.id === p.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label>Note<input data-part="${i}" data-field="note" maxlength="200" placeholder="What was this for?" value="${esc(p.note)}"></label></div>`; }).join('');
+  drawRest();
+}
+function drawRest() { const n = restAmt(); $('#rest').textContent = money(n); $('#rest').classList.toggle('over', n <= 0); }
+$('#parts').addEventListener('input', e => { const d = e.target.dataset; parts[d.part][d.field] = e.target.value; $('#splitErr').textContent = ''; drawRest(); });
+$('#parts').addEventListener('click', e => { const b = e.target.closest('[data-cut]'); if (b) { parts.splice(+b.dataset.cut, 1); drawParts(); } });
+$('#addPart').onclick = () => { parts.at(-1).amt = ''; parts.push({amt: '', cat: '', note: ''}); drawParts(); };
+$('#splitDlg form').addEventListener('submit', e => {
+  e.preventDefault();
+  const amts = parts.map((p,i) => i === parts.length - 1 ? restAmt() : cents(p.amt)), bad = amts.slice(0,-1).findIndex(n => !(n > 0));
+  if (bad >= 0) { $('#splitErr').textContent = `Enter an amount for part ${bad + 1}, like 12.50.`; return; }
+  if (amts.at(-1) <= 0) { $('#splitErr').textContent = `Those amounts use up all of ${money(Math.abs(wholeAmt()))}, so nothing is left for the last part.`; return; }
+  $('#splitDlg').close();
+  change(`Split into ${parts.length} parts`, () => {
+    const base = whole[0], root = base.split || base.id, sign = Math.sign(wholeAmt()), at = S.tx.indexOf(base);
+    const made = parts.map((p,i) => ({...base, id: whole[i]?.id || `${root}|part${Date.now()}${i}`, split: root, amt: sign * amts[i], cat: p.cat || null, note: p.note.trim()}));
+    S.tx = S.tx.filter(t => !whole.includes(t)); S.tx.splice(at, 0, ...made);
+  });
+});
+$('#unsplit').onclick = () => {
+  $('#splitDlg').close();
+  change('Put back together', () => {
+    const base = whole[0], amt = wholeAmt(), note = whole.map(t => t.note).filter(Boolean).join(', ');
+    S.tx = S.tx.filter(t => t === base || !whole.includes(t));
+    Object.assign(base, {amt, note}); delete base.split;
+  });
+};
+$('#splitBtn').onclick = () => { $('#dlg').close(); openSplit(editing); };
 let fileOpen = null;
 // Splits a file's transactions into ones that go and ones another file also has
 function fileSplit(id) {
@@ -638,6 +713,7 @@ document.addEventListener('click', e => {
   else if (d.pick) change(`${d.m} → ${cat(d.pick).name}`, () => { S.rules[d.m] = d.pick; S.tx.forEach(t => { if (!t.cat && merchant(t.desc) === d.m) t.cat = d.pick; }); });
   else if (d.edit) openEdit(S.tx.find(t => t.id === d.edit));
   else if (d.log) openLog(S.savings.log.find(l => l.id === d.log));
+  else if (d.split) openSplit(S.tx.find(t => t.id === d.split));
   else if (d.file) openFile(d.file);
   else if (d.inc) openInc(S.income.find(i => i.id === d.inc));
   else if (d.pot) openPot(S.savings.pots.find(p => p.id === d.pot));
